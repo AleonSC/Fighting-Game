@@ -64,14 +64,18 @@ namespace SquareUp
             if (me.St == St.Jump)
             {
                 if (!me.AirUsed && me.Vy < -3 && gap < 130 && me.Y > 25) Tap(0, Pad.Heavy);
+                else if (me.CanAirDash && me.F > 10 && gap > 150 && Yes(0.03)) Tap(fwd, Pad.Dash);
+                else if (me.CanAirJump && me.F > 14 && Yes(0.015)) Tap(fwd, Pad.U);
                 return Next();
             }
 
             // defend against what was seen
             Projectile shot = null;
             foreach (var p in s.Shots) if (p.Owner != i && Math.Abs(p.X - me.X) < 130 && Math.Sign(p.Vx) == Math.Sign(me.X - p.X)) { shot = p; break; }
+            if (shot != null && me.Free && Yes(block * 0.3)) { Tap(fwd, Pad.Dash); return Next(); } // dodge through it
             if (shot != null && Yes(block + 0.1)) { Hold(shot.Ground ? back | Pad.D : back, 12); return Next(); }
             bool swinging = mv != null && v.St == St.Attack;
+            if (me.Free && swinging && v.F < mv.Startup && gap < 210 && Yes(block * 0.12)) { Tap(back, Pad.Dash); return Next(); }
             if (me.St == St.Block || (swinging && v.F < mv.Startup + mv.Active && gap < 210))
             {
                 if (Yes(block)) { Hold(mv != null && mv.Guard == Guard.High ? back : back | Pad.D, 7); return Next(); }

@@ -18,6 +18,8 @@ namespace SquareUp
     {
         public const float H = 540, Floor = 428;
 
+        class Ghost { public double[] Q; public double X, Y; public int Face, Side, Age; public Shape Shape; public float K; }
+        readonly List<Ghost> ghosts = new List<Ghost>();
         class Fx { public Event E; public int Age, Life; public float Turn; public bool Dust; }
 
         readonly List<Fx> fx = new List<Fx>();
@@ -30,7 +32,7 @@ namespace SquareUp
 
         public void Reset()
         {
-            fx.Clear(); shake = camX = 0;
+            fx.Clear(); ghosts.Clear(); shake = camX = 0;
             for (int i = 0; i < 2; i++) { shown[i] = null; flash[i] = 0; trail[i].Clear(); Lag[i] = 1; }
         }
 
@@ -42,9 +44,10 @@ namespace SquareUp
             {
                 switch (e.Type)
                 {
-                    case Ev.Hit: case Ev.Block: case Ev.Armor: case Ev.Clash: case Ev.Tech: case Ev.Shoot:
+                    case Ev.Hit: case Ev.Block: case Ev.Armor: case Ev.Clash: case Ev.Tech: case Ev.Shoot: case Ev.AirJump:
                         fx.Add(new Fx { E = e, Life = e.Type == Ev.Hit ? 13 : 10, Turn = Random.value * 6 }); break;
-                    case Ev.Thud: case Ev.Land: case Ev.Stomp: case Ev.Jump:
+                    case Ev.Thud: case Ev.Land: case Ev.Stomp: case Ev.Jump: case Ev.Dash:
+                        if (e.Type == Ev.Dash && e.Y > 0) break;
                         fx.Add(new Fx { E = e, Life = 14, Dust = true }); break;
                 }
                 if (e.Type == Ev.Hit) { shake = e.Pow * 3; if (e.Dir != 0) flash[(e.Dir > 0) == (s.P[0].X < s.P[1].X) ? 1 : 0] = 4; }
@@ -52,6 +55,7 @@ namespace SquareUp
             }
             fx.RemoveAll(f => ++f.Age >= f.Life);
             shake *= 0.8f;
+            if (s.Stop == 0) ghosts.RemoveAll(h => ++h.Age >= 10);
 
             for (int i = 0; i < 2; i++)
             {
@@ -68,6 +72,8 @@ namespace SquareUp
                 float u = p.St == St.Attack || s.Stop > 0 ? 1 : p.St == St.Air || p.St == St.Hit || p.St == St.Block ? 0.6f : 0.35f;
                 shown[i] = shown[i] != null && shownFace[i] == p.Face ? Pose.Mix(shown[i], q, u) : q;
                 shownFace[i] = p.Face;
+
+                if (p.Dodging && p.F % 2 == 1 && s.Stop == 0) ghosts.Add(new Ghost { Q = shown[i], X = p.X, Y = p.Y, Face = p.Face, Side = i, Shape = p.Char.Shape, K = k });
 
                 var t = trail[i];
                 if (p.St == St.Attack && p.Move.Grab == 0 && p.Move.Shot == null && p.F >= p.Move.Startup - 2 && p.F <= p.Move.Startup + p.Move.Active)
@@ -103,6 +109,12 @@ namespace SquareUp
                 var p = s.P[j];
                 g.Ellipse(X(p.X), Floor + 9, Mathf.Max(16, 44 * (float)p.Char.Scale - (float)p.Y * 0.1f), 6, Ink.Fade(Ink.Lab, 0.4f));
             }
+            if (!lab) foreach (var h in ghosts) // afterimages while a dash can't be hit
+            {
+                g.Alpha = 0.32f * (1 - h.Age / 10f);
+                Body(g, h.Q, h.Shape, h.Side, X(h.X), Y(h.Y), h.Face, h.K, 0, 0, true, false);
+            }
+            g.Alpha = 1;
             for (int j = 0; j < 2; j++)
             {
                 int i = j == 0 ? 1 - front : front; var p = s.P[i]; var t = trail[i];

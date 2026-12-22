@@ -3,10 +3,10 @@ using System.Collections.Generic;
 
 namespace SquareUp
 {
-    public enum St { Idle, WalkF, WalkB, Crouch, PreJump, Jump, Dash, BackDash, Attack, Hit, Block, Air, Down, Wake, Land, Throwing, Thrown, Win }
+    public enum St { Idle, WalkF, WalkB, Crouch, PreJump, Jump, Dash, BackDash, AirDash, Attack, Hit, Block, Air, Down, Wake, Land, Throwing, Thrown, Win }
     public enum Part { None, Startup, Active, Recovery }
     public enum Phase { Intro, Fight, Over, Match }
-    public enum Ev { Swing, Hit, Block, Armor, Shoot, Stomp, Clash, Tech, Grab, Jump, Land, Thud, Go, Ko, Match }
+    public enum Ev { Swing, Hit, Block, Armor, Shoot, Stomp, Clash, Tech, Grab, Jump, AirJump, Dash, Land, Thud, Go, Ko, Match }
 
     public struct Event { public Ev Type; public double X, Y; public int Pow, Dir; public bool Counter; }
 
@@ -36,12 +36,13 @@ namespace SquareUp
         public int Face, F, Contact, ContactF, Stun, Dur, Hp, Juggle, Combo, ComboDamage, LandRec, ThrowSafe;
         public St St = St.Idle;
         public Move Move, ThrownBy;
+        public bool CanAirJump, CanAirDash; // one of each per jump
         public bool Low, Knocked, AirUsed, ArmorUsed, PushMelee;
         public int Held, PrevHeld;
         // input buffer and double tap
         internal int BufBtn, BufDirs, BufT, TapDir, TapT, DashReq, DashT;
 
-        public bool Airborne => Y > 0 || St == St.Jump || St == St.Air;
+        public bool Airborne => Y > 0 || St == St.Jump || St == St.AirDash || St == St.Air;
         public bool Free => St == St.Idle || St == St.WalkF || St == St.WalkB || St == St.Crouch;
         public double HalfWidth => 24 * Char.Scale;
         internal int Toward => Face > 0 ? Pad.R : Pad.L;
@@ -53,9 +54,11 @@ namespace SquareUp
 
         static bool In(int[] r, int f) => r != null && f >= r[0] && f <= r[1];
         public bool Armored => St == St.Attack && !ArmorUsed && In(Move.Armor, F);
+        /// <summary>The start of every dash passes through strikes, projectiles and throws. The end does not.</summary>
+        public bool Dodging => (St == St.Dash && F <= Sim.DashDodge) || (St == St.BackDash && F <= Sim.BackDodge) || (St == St.AirDash && F <= Sim.AirDodge);
         public bool Invulnerable =>
             St == St.Down || St == St.Wake || St == St.Thrown || St == St.Throwing || St == St.Win ||
-            (St == St.BackDash && F <= 7) || (St == St.Air && (!Knocked || Juggle >= 3)) || (St == St.Attack && In(Move.Invuln, F));
+            Dodging || (St == St.Air && (!Knocked || Juggle >= 3)) || (St == St.Attack && In(Move.Invuln, F));
 
         public double[] GetPose()
         {
@@ -82,6 +85,7 @@ namespace SquareUp
                 case St.Jump: return Pose.Jump;
                 case St.Dash: return Pose.Dash;
                 case St.BackDash: return Pose.BackDash;
+                case St.AirDash: return Vx * Face > 0 ? Pose.AirDash : Pose.Jump;
                 case St.Block: return Low ? Pose.BlockLow : Pose.Block;
                 case St.Hit: return Pose.Mix(Low ? Pose.HitLow : Pose.Hit, Low ? Pose.Crouch : Pose.Idle, Stun < 6 ? 1 - Stun / 6.0 : 0);
                 case St.Air: case St.Thrown: return Pose.Air;
@@ -138,6 +142,9 @@ namespace SquareUp
         public const int Wins = 2, RoundFrames = 99 * 60;
         const double MaxGap = 840, Gravity = 0.75;
         const int BufferFrames = 6;
+        public const int DashDodge = 9, BackDodge = 7, AirDodge = 8; // invulnerable frames
+        const int DashTotal = 16, BackTotal = 22, AirTotal = 14;
+        const double AirJumpSpeed = 10.5;
 
         public readonly Character[] Chars;
         public readonly bool Endless;
@@ -227,10 +234,12 @@ namespace SquareUp
                 p.BufBtn = (press & Pad.Throw) != 0 ? Pad.Throw : (press & Pad.Special) != 0 ? Pad.Special : (press & Pad.Heavy) != 0 ? Pad.Heavy : Pad.Light;
                 p.BufDirs = i; p.BufT = BufferFrames;
             }
-            int d = i & 3; // double tap inside 12 frames
+            int d = i & 3;
             if (p.TapT > 0) p.TapT--;
-            if (p.DashReq != 0 && p.DashT-- <= 0) p.DashReq = 0;
-            if (d != 0 && d != (p.PrevHeld & 3))
+            if (p.DashReq != 0 && !frozen && p.DashT-- <= 0) p.DashReq = 0;
+            if ((i & ~p.PrevHeld & Pad.Dash) != 0) { p.DashReq = d != 0 ? d : p.Away; p.DashT = BufferFrames; } // no direction: dodge away
+            // double tap inside 12 frames
+            if (d != 0 && (i & Pad.D) == 0 && d != (p.PrevHeld & 3))
             {
                 if (p.TapDir == d && p.TapT > 0) { p.DashReq = d; p.DashT = 4; p.TapT = 0; p.TapDir = 0; }
                 else { p.TapDir = d; p.TapT = 12; }
@@ -278,11 +287,12 @@ namespace SquareUp
             if (UseBuffer(p)) return;
             int i = p.Held; var c = p.Char;
             if ((i & Pad.U) != 0) { p.Set(St.PreJump); p.F = 1; return; }
-            if (p.DashReq != 0 && (i & Pad.D) == 0)
+            if (p.DashReq != 0)
             {
                 bool f = p.DashReq == p.Toward;
                 p.DashReq = 0; p.Set(f ? St.Dash : St.BackDash); p.F = 1;
                 p.Vx = f ? p.Face * c.Dash : -p.Face * (c.Dash - 1);
+                Emit(Ev.Dash, p.X);
                 return;
             }
             var next = St.Idle;
@@ -306,18 +316,22 @@ namespace SquareUp
                     {
                         int d = p.Held & 3;
                         p.Set(St.Jump); p.Vy = 14; p.Vx = d == Pad.R ? p.Char.Jump : d == Pad.L ? -p.Char.Jump : 0;
-                        p.AirUsed = false; p.LandRec = 0; Emit(Ev.Jump, p.X);
+                        p.AirUsed = false; p.LandRec = 0; p.CanAirJump = p.CanAirDash = true; Emit(Ev.Jump, p.X);
                     }
                     break;
-                case St.Jump: UseBuffer(p); break;
+                case St.Jump: if (!UseBuffer(p)) AirMove(p, o); break;
+                case St.AirDash:
+                    if (p.F > AirDodge && UseBuffer(p)) { p.Vx = Math.Sign(p.Vx) * p.Char.Jump; p.Vy = 0; break; }
+                    if (p.F > AirTotal) { p.Vx = Math.Sign(p.Vx) * p.Char.Jump * 0.5; p.Vy = 0; p.Set(St.Jump); }
+                    break;
                 case St.Attack: UpdateAttack(p, o); break;
                 case St.Dash:
-                    if (p.F > 7 && UseBuffer(p)) break;
-                    if (p.F > 16) ToNeutral(p, o);
+                    if (p.F > DashDodge && UseBuffer(p)) break; // no attacking while invulnerable
+                    if (p.F > DashTotal) ToNeutral(p, o);
                     break;
                 case St.BackDash:
                     if (p.F > 14) p.Vx = 0;
-                    if (p.F > 22) ToNeutral(p, o);
+                    if (p.F > BackTotal) ToNeutral(p, o);
                     break;
                 case St.Land: p.Vx = 0; if (p.F > p.Dur) ToNeutral(p, o); break;
                 case St.Hit: case St.Block:
@@ -338,6 +352,26 @@ namespace SquareUp
                     }
                     else { p.Y = p.F < 20 ? Math.Min(40, p.F * 2) : 40; p.X = o.X + o.Face * 56; }
                     break;
+            }
+        }
+
+        // Double jump and air dash, one of each before landing. Both turn to face the opponent.
+        void AirMove(Fighter p, Fighter o)
+        {
+            if (p.CanAirDash && p.DashReq != 0)
+            {
+                int dir = p.DashReq == Pad.R ? 1 : -1;
+                if (o.X != p.X) p.Face = o.X > p.X ? 1 : -1;
+                p.CanAirDash = false; p.DashReq = 0; p.Set(St.AirDash); p.F = 1; p.LandRec = Math.Max(p.LandRec, 4);
+                p.Vx = dir * (dir == p.Face ? p.Char.Dash : p.Char.Dash - 1); p.Vy = 0;
+                Emit(Ev.Dash, p.X, p.Y);
+            }
+            else if (p.CanAirJump && (p.Held & ~p.PrevHeld & Pad.U) != 0)
+            {
+                int d = p.Held & 3;
+                if (o.X != p.X) p.Face = o.X > p.X ? 1 : -1;
+                p.CanAirJump = false; p.F = 0; p.Vy = AirJumpSpeed; p.Vx = d == Pad.R ? p.Char.Jump : d == Pad.L ? -p.Char.Jump : 0;
+                Emit(Ev.AirJump, p.X, p.Y);
             }
         }
 
@@ -365,7 +399,7 @@ namespace SquareUp
                 return;
             }
             if (m.Go != null) p.Vx = p.F >= m.Go.From && p.F <= m.Go.To && p.Contact == 0 ? p.Face * m.Go.Speed : 0;
-            if (m.Hop != null && p.F == m.Hop.Frame) { p.Vx = p.Face * m.Hop.Vx; p.Vy = m.Hop.Vy; p.Y = 0.01; p.LandRec = m.Land; }
+            if (m.Hop != null && p.F == m.Hop.Frame) { p.Vx = p.Face * m.Hop.Vx; p.Vy = m.Hop.Vy; p.Y = 0.01; p.LandRec = m.Land; p.CanAirJump = p.CanAirDash = false; }
             if (m.Shot != null && p.F == m.Startup)
             {
                 var q = m.Shot; double k = p.Char.Scale;
@@ -388,7 +422,7 @@ namespace SquareUp
             }
             if (p.Airborne)
             {
-                p.Y += p.Vy; p.Vy -= Gravity;
+                if (p.St != St.AirDash) { p.Y += p.Vy; p.Vy -= Gravity; }
                 if (p.Y <= 0) Land(p);
             }
             Clamp(p);
@@ -486,7 +520,7 @@ namespace SquareUp
                 bool kd = m.Knockdown || m.Launch > 0 || d.Hp <= 0 || (d.Knocked && d.St == St.Air);
                 d.Juggle = d.St == St.Air ? d.Juggle + 1 : 1;
                 d.Set(St.Air); d.Knocked = kd; d.Push = 0; d.Vx = c.Dir * (m.Launch > 0 ? 2 : 4);
-                d.Vy = d.Juggle > 1 ? 7 : m.Launch > 0 ? m.Launch : 6; d.Y = Math.Max(d.Y, 0.01); d.LandRec = 0;
+                d.Vy = d.Juggle > 1 || d.Y > 100 ? 7 : m.Launch > 0 ? m.Launch : 6; d.Y = Math.Max(d.Y, 0.01); d.LandRec = 0;
             }
             else { d.Set(St.Hit); d.Low = low; d.Stun = m.HitStun + (counter ? 4 : 0); d.Vx = 0; }
             Emit(Ev.Hit, c.X, c.Y, pow, counter, c.Dir);

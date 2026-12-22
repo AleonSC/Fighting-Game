@@ -130,7 +130,7 @@ namespace SquareUp
             switch (dummy)
             {
                 case Dummy.Crouch: return Pad.D;
-                case Dummy.Jump: return sim.Tick % 4 != 0 ? Pad.U : 0;
+                case Dummy.Jump: return p.Airborne ? 0 : Pad.U;
                 case Dummy.Block:
                     bool low = o.St == St.Attack && o.Move.Guard == Guard.Low;
                     foreach (var s in sim.Shots) low |= s.Ground;
@@ -348,7 +348,7 @@ namespace SquareUp
         void Panel()
         {
             Fill(0, 0, W, H, Ink.Fade(Ink.Dark, 0.8f));
-            float pw = card == Card.Moves ? 760 : 640, ph = card == Card.Moves ? 520 : card == Card.Pause ? 340 : 200, x = (W - pw) / 2, y = (H - ph) / 2;
+            float pw = card == Card.Moves ? 760 : 640, ph = card == Card.Moves ? 520 : card == Card.Pause ? 390 : 200, x = (W - pw) / 2, y = (H - ph) / 2;
             Fill(x, y, pw, ph, Ink.Paper, 10); x += 26;
             Color ink = Ink.Dark;
             if (card == Card.Moves) { MoveList(x, y, pw - 52); return; }
@@ -362,12 +362,12 @@ namespace SquareUp
                 Add("restart", "Rematch", 110, Begin); Add("menu", "Change fighters", 160, ToMenu); return;
             }
             string[] lines = mode == Mode.Two
-                ? new[] { "P1: WASD to move, F light, G heavy, H special, T throw", "P2: arrows to move, then , light, . heavy, / special, ; throw", "P2 can also use numpad 1, 2, 3, 5" }
-                : new[] { "WASD or arrows to move", "F light, G heavy, H special, T throw (or J, K, L, I)", "Gamepad: X light, Y heavy, B special, A throw" };
+                ? new[] { "P1: WASD to move, F light, G heavy, H special, T throw, Left Shift dash", "P2: arrows to move, then , light, . heavy, / special, ; throw", "P2: Right Shift dash. Numpad 1, 2, 3, 5, 0 also work" }
+                : new[] { "WASD or arrows to move", "F light, G heavy, H special, T throw (or J, K, L, I)", "Space or Shift to dash", "Gamepad: X light, Y heavy, B special, A throw, right trigger dash" };
             float ly = y + 84;
             foreach (var s in lines) { Label(s, x, ly, 17, ink); ly += 25; }
             ly += 12;
-            foreach (var s in new[] { "Hold away to block. Add down to block lows.", "Double tap to dash. Press throw to escape a throw.", "Lights cancel into heavies, heavies into specials." }) { Label(s, x, ly, 17, ink); ly += 25; }
+            foreach (var s in new[] { "Hold away to block. Add down to block lows.", "Dash to dodge, on the ground or in the air. Its start can't be hit.", "Press up again in the air to double jump.", "Press throw to escape a throw.", "Lights cancel into heavies, heavies into specials." }) { Label(s, x, ly, 17, ink); ly += 25; }
             Add("resume", "Resume", 100, Resume); Add("moves", "Moves", 90, () => { moveTab = pick[0]; card = Card.Moves; }); Add("restart", "Restart", 100, Begin); Add("menu", "Change fighters", 160, ToMenu);
         }
 

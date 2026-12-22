@@ -88,12 +88,54 @@ namespace SquareUp
             s = Arena("dot", "dot", 400); Run(s, 2, Pad.R); Run(s, 2); s.Step(Pad.R, 0); Assert.AreEqual(St.Dash, s.P[0].St);
         }
 
+        static Sim Airborne() { var s = Arena("dot", "dot", 400); s.Step(Pad.U, 0); Until(s, x => x.P[0].St == St.Jump); Run(s, 12); return s; }
+
+        [Test] public void DoubleJumpOncePerJumpAndOnlyOnANewPress()
+        {
+            var s = Arena("dot", "dot", 400); double single = 0; for (int i = 0; i < 45; i++) { s.Step(Pad.U, 0); single = Math.Max(single, s.P[0].Y); }
+            s = Airborne(); s.Step(Pad.U, 0); Assert.IsTrue(Did(s, Ev.AirJump)); double top = 0;
+            for (int i = 0; i < 20; i++) { s.Step(0, 0); top = Math.Max(top, s.P[0].Y); }
+            Assert.Greater(top, single + 30);
+            s.Step(Pad.U, 0); Assert.IsFalse(Did(s, Ev.AirJump));
+            Until(s, x => x.P[0].Free); s.Step(Pad.U, 0); Until(s, x => x.P[0].St == St.Jump); Run(s, 5); s.Step(Pad.U, 0); Assert.IsTrue(Did(s, Ev.AirJump), "refreshed by landing");
+        }
+
+        [Test] public void AirDashHoldsHeightOncePerJump([Values(Pad.L, Pad.R)] int dir)
+        {
+            var s = Airborne(); s.Step(dir | Pad.Dash, 0); Assert.AreEqual(St.AirDash, s.P[0].St);
+            double x = s.P[0].X, y = s.P[0].Y; Run(s, 10); Assert.AreEqual(y, s.P[0].Y); Assert.Greater((s.P[0].X - x) * (dir == Pad.R ? 1 : -1), 60);
+            Until(s, z => z.P[0].St == St.Jump); s.Step(dir | Pad.Dash, 0); Assert.AreEqual(St.Jump, s.P[0].St);
+        }
+
+        [Test] public void AirDashIntoKick()
+        {
+            var s = Airborne(); s.Step(Pad.R | Pad.Dash, 0); Run(s, 5); s.Step(Pad.Heavy, 0); Assert.AreEqual(St.AirDash, s.P[0].St, "not while dodging");
+            Run(s, 5); Assert.AreEqual("jH", s.P[0].Move?.Id);
+        }
+
+        // A strike that is active on exactly one side of the dodge window.
+        [TestCase(1, true)] [TestCase(9, true)] [TestCase(10, false)] [TestCase(16, false)]
+        public void GroundDashDodgesOnlyAtTheStart(int frame, bool safe)
+        {
+            var s = Arena("dot", "dot", 500); s.Step(Pad.R | Pad.Dash, 0); Run(s, frame - 1);
+            Assert.AreEqual(St.Dash, s.P[0].St); Assert.AreEqual(frame, s.P[0].F); Assert.AreEqual(safe, s.P[0].Invulnerable);
+        }
+
+        [Test] public void DashPassesThroughAProjectile()
+        {
+            var s = Arena("dot", "dot", 400); s.Step(0, Pad.Special); Until(s, x => x.Shots.Count > 0);
+            Until(s, x => x.Shots[0].X - x.P[0].X < 75); s.Step(Pad.R | Pad.Dash, 0); Run(s, 20);
+            Assert.AreEqual(1000, s.P[0].Hp); Assert.Greater(s.P[0].X, -200);
+        }
+
+        [Test] public void DashButtonAloneDodgesAway() { var s = Arena("dot", "dot", 200); s.Step(Pad.Dash, 0); Assert.AreEqual(St.BackDash, s.P[0].St); }
+
         [Test] public void MirroredInputsStayMirrored()
         {
             var s = Arena("vee", "vee", 260); var r = Rnd(7); int k = 0;
             for (int i = 0; i < 3000; i++)
             {
-                if (i % 5 == 0) k = (int)(r() * 256);
+                if (i % 5 == 0) k = (int)(r() * 512);
                 s.Step(k, (k & ~3) | ((k & 1) << 1) | ((k & 2) >> 1));
                 Assert.AreEqual(0, s.P[0].X + s.P[1].X, 1e-6, "frame " + i); Assert.AreEqual(s.P[0].Hp, s.P[1].Hp);
             }

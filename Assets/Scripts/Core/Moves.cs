@@ -2,10 +2,10 @@ using System.Collections.Generic;
 
 namespace SquareUp
 {
-    /// <summary>Button and direction bits. Light, Heavy, Special, Throw.</summary>
+    /// <summary>Button and direction bits.</summary>
     public static class Pad
     {
-        public const int L = 1, R = 2, U = 4, D = 8, Light = 16, Heavy = 32, Special = 64, Throw = 128;
+        public const int L = 1, R = 2, U = 4, D = 8, Light = 16, Heavy = 32, Special = 64, Throw = 128, Dash = 256;
         public const int Buttons = Light | Heavy | Special | Throw;
     }
 
@@ -31,6 +31,7 @@ namespace SquareUp
             Down    = { 0,10, -44,12, -74,18, -30,6, -62,4, 46,6, 40,4 },
             Dash    = { 8,74, 20,118, 30,148, 34,112, -10,106, 44,4, -34,8 },
             BackDash = { -6,78, 2,124, 8,156, 36,132, 22,114, 34,10, -30,4 },
+            AirDash = { 8,84, 26,114, 42,138, 44,102, -12,108, -16,56, -40,44 },
             Win     = { 0,82, 0,130, 0,164, 34,196, -34,196, 22,0, -22,0 },
             Grab    = { 6,78, 16,122, 24,154, 60,130, 60,112, 30,0, -28,0 },
             Toss    = { 8,76, 22,116, 34,144, 74,96, 66,84, 34,0, -26,0 };

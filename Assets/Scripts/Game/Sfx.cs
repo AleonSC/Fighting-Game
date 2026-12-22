@@ -68,6 +68,7 @@ namespace SquareUp
             {
                 case Ev.Swing: n = "swing" + e.Pow; break;
                 case Ev.Hit: n = "hit" + e.Pow; break;
+                case Ev.Dash: case Ev.AirJump: n = "swing1"; break;
                 case Ev.Block: n = "block"; break;
                 case Ev.Armor: n = "armor"; break;
                 case Ev.Shoot: n = "shoot"; break;
