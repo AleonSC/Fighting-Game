@@ -154,10 +154,11 @@ namespace SquareUp
         public void Hill(float width, float floor, float height, float amp, float length, float offset, Color32 c)
         {
             var clear = c; clear.a = 0; int prev = -1;
-            for (float x = -20; x <= width + 20; x += 12)
+            Vector2 At(float px, float py) => new Vector2(m.A * px + m.C * py + m.E, m.B * px + m.D * py + m.F);
+            for (float x = -204; x <= width + 204; x += 12)
             {
                 float a = (x + offset) / length, y = height - amp * (Mathf.Sin(a) + 0.45f * Mathf.Sin(a * 2.3f + 1));
-                int i = Vert(new Vector2(x, y - soft), clear); Vert(new Vector2(x, y), c); Vert(new Vector2(x, floor), c);
+                int i = Vert(At(x, y - soft), clear); Vert(At(x, y), c); Vert(At(x, floor), c);
                 if (prev >= 0) { Quad(prev, i, i + 1, prev + 1); Quad(prev + 1, i + 1, i + 2, prev + 2); }
                 prev = i;
             }

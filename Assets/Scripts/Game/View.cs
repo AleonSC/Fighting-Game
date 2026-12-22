@@ -27,12 +27,12 @@ namespace SquareUp
         readonly int[] shownFace = new int[2], flash = new int[2];
         readonly List<Vector2>[] trail = { new List<Vector2>(), new List<Vector2>() };
         public readonly float[] Lag = { 1, 1 };
-        float shake, camX;
+        float shake, camX, zoom = 1;
         int clock;
 
         public void Reset()
         {
-            fx.Clear(); ghosts.Clear(); shake = camX = 0;
+            fx.Clear(); ghosts.Clear(); shake = camX = 0; zoom = 1;
             for (int i = 0; i < 2; i++) { shown[i] = null; flash[i] = 0; trail[i].Clear(); Lag[i] = 1; }
         }
 
@@ -102,6 +102,11 @@ namespace SquareUp
             float X(double x) => (float)x - camX + W / 2 + sx;
             float Y(double y) => Floor - (float)y;
 
+            // zoom out just enough to keep the highest head below the health bars
+            float Top(Fighter p) => (float)(p.Y + 190 * p.Char.Scale);
+            zoom += (Mathf.Clamp((Floor - 46) / Mathf.Max(Top(A), Top(B)), 0.75f, 1) - zoom) * 0.35f;
+            g.Save(); g.Translate(W / 2, Floor); g.Scale(zoom, zoom); g.Translate(-W / 2, -Floor);
+
             Stage(g, W, lab, X);
             int front = B.St != St.Attack && B.St != St.Throwing || A.St == St.Attack || A.St == St.Throwing ? 0 : 1; // attacker in front
             for (int j = 0; j < 2; j++)
@@ -130,6 +135,7 @@ namespace SquareUp
             foreach (var o in s.Shots) Shot(g, o, X(o.X), Y(o.Y));
             foreach (var f in fx) Effect(g, f, X(f.E.X), Y(f.E.Y), lab);
             if (lab) DrawBoxes(g, s, X, Y);
+            g.Restore();
         }
 
         static void Stage(Shapes g, float W, bool lab, System.Func<double, float> X)
@@ -137,26 +143,26 @@ namespace SquareUp
             float cam = W / 2 - X(0);
             if (lab)
             {
-                g.Rect(0, 0, W, H, Ink.Lab);
-                for (int x = -700; x <= 700; x += 50) g.Rect(X(x), 0, 1, Floor, Ink.Grid);
-                for (float y = Floor; y > 0; y -= 50) g.Rect(0, y, W, 1, Ink.Grid);
-                g.Rect(0, Floor, W, H - Floor, Ink.Plum);
+                g.Rect(-200, -300, W + 400, H + 400, Ink.Lab);
+                for (int x = -700; x <= 700; x += 50) g.Rect(X(x), -300, 1, Floor + 300, Ink.Grid);
+                for (float y = Floor; y > -300; y -= 50) g.Rect(-200, y, W + 400, 1, Ink.Grid);
+                g.Rect(-200, Floor, W + 400, 250, Ink.Plum);
             }
             else
             {
-                g.Rect(0, 0, W, H, Ink.Sun);
+                g.Rect(-200, -300, W + 400, H + 400, Ink.Sun);
                 g.Circle(W / 2 - cam * 0.08f, 262, 178, Ink.SunPale);
                 g.Hill(W, Floor, 330, 34, 150, cam * 0.15f + 90, Ink.HillFar);
                 g.Hill(W, Floor, 380, 22, 95, cam * 0.35f + 400, Ink.HillNear);
-                for (int x = -900; x <= 900; x += 90) g.Rect(x - cam * 0.7f + W / 2 - 5, 378, 10, 50, Ink.Fence);
-                g.Rect(0, 390, W, 8, Ink.Fence);
-                g.Rect(0, Floor, W, H - Floor, Ink.Plum);
-                for (int x = -800; x < 800; x += 160)
+                for (int x = -1080; x <= 1080; x += 90) g.Rect(x - cam * 0.7f + W / 2 - 5, 378, 10, 50, Ink.Fence);
+                g.Rect(-200, 390, W + 400, 8, Ink.Fence);
+                g.Rect(-200, Floor, W + 400, 250, Ink.Plum);
+                for (int x = -960; x < 960; x += 160)
                 {
                     float a = X(x), b = X(x + 80);
-                    g.Path(); g.To(a, Floor); g.To(b, Floor); g.To((b - W / 2) * 1.35f + W / 2, H); g.To((a - W / 2) * 1.35f + W / 2, H); g.Fill(Ink.Board);
+                    g.Path(); g.To(a, Floor); g.To(b, Floor); g.To((b - W / 2) * 1.47f + W / 2, H + 38); g.To((a - W / 2) * 1.47f + W / 2, H + 38); g.Fill(Ink.Board);
                 }
-                g.Rect(0, Floor, W, 7, Ink.PlumLit);
+                g.Rect(-200, Floor, W + 400, 7, Ink.PlumLit);
             }
             if (lab) { g.Rect(X(-Sim.Wall) - 2, 0, 2, Floor, Ink.PushBox); g.Rect(X(Sim.Wall), 0, 2, Floor, Ink.PushBox); }
         }

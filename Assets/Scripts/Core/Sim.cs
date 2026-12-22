@@ -144,7 +144,7 @@ namespace SquareUp
         const int BufferFrames = 6;
         public const int DashDodge = 9, BackDodge = 7, AirDodge = 8; // invulnerable frames
         const int DashTotal = 16, BackTotal = 22, AirTotal = 14;
-        const double AirJumpSpeed = 10.5;
+        const double JumpSpeed = 15, AirJumpSpeed = 11;
 
         public readonly Character[] Chars;
         public readonly bool Endless;
@@ -315,7 +315,7 @@ namespace SquareUp
                     if (p.F > 4)
                     {
                         int d = p.Held & 3;
-                        p.Set(St.Jump); p.Vy = 14; p.Vx = d == Pad.R ? p.Char.Jump : d == Pad.L ? -p.Char.Jump : 0;
+                        p.Set(St.Jump); p.Vy = JumpSpeed; p.Vx = d == Pad.R ? p.Char.Jump : d == Pad.L ? -p.Char.Jump : 0;
                         p.AirUsed = false; p.LandRec = 0; p.CanAirJump = p.CanAirDash = true; Emit(Ev.Jump, p.X);
                     }
                     break;
