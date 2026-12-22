@@ -125,7 +125,7 @@ namespace SquareUp
         public static readonly int RulesHash = HashRules();
         static int HashRules()
         {
-            var h = new Hash(); h.Add(4); // bump this when the rules in Sim change
+            var h = new Hash(); h.Add(5); // bump this when the rules in Sim change
             foreach (var c in All)
             {
                 h.Add(c.Hp); h.Add(c.Scale); h.Add(c.Walk); h.Add(c.Back); h.Add(c.Jump); h.Add(c.Dash);

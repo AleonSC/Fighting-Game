@@ -216,7 +216,7 @@ namespace SquareUp
         public const int RiseWindow = 10, RiseTotal = 18; // frames on the floor in which a press gets you straight up
         public const int ClashLeeway = 3, ClashMin = 6, ClashTotal = 16, ClashSwing = 4;
         public const int Stock = 720, MaxCounters = 3, MeterHit = 100, MeterBlock = 100; // one counter every 12 s, sooner for hitting and blocking
-        public const int TeleWindow = 8, TeleLock = 30, TeleTotal = 12, TeleAppear = 8;
+        public const int TeleWindow = 12, TeleLock = 30, TeleTotal = 12, TeleAppear = 8;
         public const int ParryWindow = 6, ParryLock = 20; // a tap parries for 6 frames, and mashing won't open another for 20
         const double JumpSpeed = 15, AirJumpSpeed = 11;
 

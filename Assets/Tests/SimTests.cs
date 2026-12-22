@@ -148,13 +148,13 @@ namespace SquareUp
         }
         static Sim Tele(string id, int early, int stock, double gap = 60, double shift = 0)
         {
-            var s = Arena("dot", "dot", gap); foreach (var p in s.P) p.X += shift; s.P[1].Meter = stock * Sim.Stock; int hit = s.Chars[0].Moves[id].Startup, start = Math.Max(0, early - hit) + 1, tap = start + hit - 1 - early;
+            var s = Arena("dot", "dot", gap); foreach (var p in s.P) p.X += shift; s.P[1].Meter = stock * Sim.Stock; int hit = s.Chars[0].Moves[id].Startup, start = Math.Max(1, early - hit + 2), tap = start + hit - 1 - early;
             for (int i = 1; i <= start + hit - 1; i++) s.Step(i == start ? Keys[id] : 0, i == tap ? Pad.Weave : 0);
             return s;
         }
-        [Test] public void TeleportWindowIsEightFrames()
+        [Test] public void TeleportWindowIsTwelveFrames()
         {
-            for (int early = 0; early < 13; early++) { var s = Tele("5H", early, 2); Assert.AreEqual(early < 8, s.P[1].St == St.Teleport, "early by " + early); Assert.AreEqual(early < 8 ? 1 : 2, s.P[1].Counters); }
+            for (int early = 0; early < 17; early++) { var s = Tele("5H", early, 2); Assert.AreEqual(early < 12, s.P[1].St == St.Teleport, "early by " + early); Assert.AreEqual(early < 12 ? 1 : 2, s.P[1].Counters); }
             Assert.AreEqual(St.Hit, Tele("5H", 2, 0).P[1].St, "needs a counter");
         }
         [Test] public void TeleportEndsBehindAndPunishes([Values("5L", "2L", "5H", "T")] string id, [Values(0, 580, -580)] double shift)
@@ -220,7 +220,7 @@ namespace SquareUp
         // Dot's jab connects on frame 4 of the move. Tap this many frames before, holding or releasing after.
         static Sim Parry(string id, int early, bool hold = false, double gap = 60)
         {
-            var s = Arena("dot", "dot", gap); int hit = s.Chars[0].Moves[id].Startup, start = Math.Max(0, early - hit) + 1, tap = start + hit - 1 - early;
+            var s = Arena("dot", "dot", gap); int hit = s.Chars[0].Moves[id].Startup, start = Math.Max(1, early - hit + 2), tap = start + hit - 1 - early;
             for (int i = 1; i <= start + hit - 1; i++) s.Step(i == start ? Keys[id] : 0, i == tap || (hold && i > tap) ? Pad.L : 0);
             return s;
         }
