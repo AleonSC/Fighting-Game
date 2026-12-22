@@ -272,9 +272,9 @@ namespace SquareUp
             float cw = (W - 32) / MeterLen;
             for (int r = 0; r < 2; r++) for (int j = 0; j < MeterLen; j++) g.Rect(16 + j * cw, View.Floor + 14 + r * 19, cw - 1.5f, 16, CellColor[j < meter[r].Count ? (int)meter[r][j] : 0]);
         }
-        static readonly string[] Legend = { "Hit", "Hurt", "Throw", "Push", "Invulnerable" };
-        static readonly float[] LegendX = { 0, 48, 104, 170, 228 };
-        static readonly Color32[] LegendColor = { Ink.HitBox, Ink.HurtBox, Ink.ThrowBox, Ink.PushBox, Ink.White };
+        static readonly string[] Legend = { "Hit", "Hurt", "Throw", "Push", "Parry", "Invulnerable" };
+        static readonly float[] LegendX = { 0, 48, 104, 170, 228, 288 };
+        static readonly Color32[] LegendColor = { Ink.HitBox, Ink.HurtBox, Ink.ThrowBox, Ink.PushBox, Ink.ParryBox, Ink.White };
 
         /* ---------- text and buttons ----------
          * IMGUI only paints here. Clicks and focus are handled in Navigate() through the Input System. */
@@ -470,7 +470,7 @@ namespace SquareUp
             float ly = y + 84;
             foreach (var s in lines) { Label(s, x, ly, 17, ink); ly += 25; }
             ly += 12;
-            foreach (var s in new[] { "Hold away to block. Add down to block lows.", "Dash to dodge, on the ground or in the air. Its start can't be hit.", "Press up again in the air to double jump.", "Press throw to escape a throw.", "Lights cancel into heavies, heavies into specials." }) { Label(s, x, ly, 17, ink); ly += 25; }
+            foreach (var s in new[] { "Hold away to block. Add down to block lows.", "Tap toward just before a hit lands to parry it, then hit back.", "Dash to dodge, on the ground or in the air. Its start can't be hit.", "Press up again in the air to double jump.", "Press throw to escape a throw.", "Lights cancel into heavies, heavies into specials." }) { Label(s, x, ly, 17, ink); ly += 25; }
             if (mode == Mode.Online) { Label("The match keeps going while this is open.", x + 250, y + 42, 15, ink); Add("resume", "Resume", 100, Resume); Add("menu", "Leave match", 130, ToMenu); return; }
             Add("resume", "Resume", 100, Resume); Add("moves", "Moves", 90, () => { moveTab = pick[0]; card = Card.Moves; }); Add("restart", "Restart", 100, Begin); Add("menu", "Change fighters", 160, ToMenu);
         }

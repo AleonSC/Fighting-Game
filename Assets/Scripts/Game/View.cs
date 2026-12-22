@@ -8,7 +8,7 @@ namespace SquareUp
         static Color32 Hex(int v) => new Color32((byte)(v >> 16), (byte)(v >> 8), (byte)v, 255);
         public static readonly Color32 Dark = Hex(0x2b0d2e), Plum = Hex(0x4a1a4f), PlumLit = Hex(0x642a6a), Board = Hex(0x592260), Sun = Hex(0xffc21a), SunPale = Hex(0xffe48a), Paper = Hex(0xfff8e0), White = Hex(0xffffff),
             HillFar = Hex(0xffae14), HillNear = Hex(0xff9414), Fence = Hex(0xe8740c), Lab = Hex(0x1c0a20), Grid = Hex(0x40204a), Alarm = Hex(0xff3b1f),
-            HitBox = Hex(0xff2f2f), HurtBox = Hex(0x3fe08f), ThrowBox = Hex(0xc65cff), PushBox = Hex(0xffd54a), ArmorBox = Hex(0xff9d2e);
+            HitBox = Hex(0xff2f2f), HurtBox = Hex(0x3fe08f), ThrowBox = Hex(0xc65cff), PushBox = Hex(0xffd54a), ArmorBox = Hex(0xff9d2e), ParryBox = Hex(0x4cc9ff);
         public static readonly Color32[] Main = { Hex(0x1746e0), Hex(0xcf1150) }, Deep = { Hex(0x0c2c9c), Hex(0x8a0a3a) }, Light = { Hex(0x5f8bff), Hex(0xff5c8f) };
         public static Color32 Fade(Color32 c, float a) { c.a = (byte)(a * 255); return c; }
     }
@@ -44,12 +44,13 @@ namespace SquareUp
             {
                 switch (e.Type)
                 {
-                    case Ev.Hit: case Ev.Block: case Ev.Armor: case Ev.Clash: case Ev.Tech: case Ev.Shoot: case Ev.AirJump:
-                        fx.Add(new Fx { E = e, Life = e.Type == Ev.Hit ? 13 : 10, Turn = Random.value * 6 }); break;
+                    case Ev.Hit: case Ev.Block: case Ev.Parry: case Ev.Armor: case Ev.Clash: case Ev.Tech: case Ev.Shoot: case Ev.AirJump:
+                        fx.Add(new Fx { E = e, Life = e.Type == Ev.Hit ? 13 : e.Type == Ev.Parry ? 18 : 10, Turn = Random.value * 6 }); break;
                     case Ev.Thud: case Ev.Land: case Ev.Stomp: case Ev.Jump: case Ev.Dash:
                         if (e.Type == Ev.Dash && e.Y > 0) break;
                         fx.Add(new Fx { E = e, Life = 14, Dust = true }); break;
                 }
+                if (e.Type == Ev.Parry) flash[(e.Dir > 0) == (s.P[0].X < s.P[1].X) ? 1 : 0] = 4;
                 if (e.Type == Ev.Hit) { shake = e.Pow * 3; if (e.Dir != 0) flash[(e.Dir > 0) == (s.P[0].X < s.P[1].X) ? 1 : 0] = 4; }
                 if (e.Type == Ev.Thud) shake = 5;
             }
@@ -194,6 +195,12 @@ namespace SquareUp
                 g.Burst(x, y, 8, size * 0.36f * (1 - u), size * (0.9f + u * 0.5f) * (1 - u * 0.6f), f.Turn, Ink.White);
                 g.Alpha = 1;
             }
+            else if (f.E.Type == Ev.Parry)
+            {
+                g.Ring(x, y, 20 + 70 * Mathf.Sqrt(u), 9 * (1 - u) + 1, Ink.Fade(Ink.Main[0], 1 - u));
+                g.Ring(x, y, 12 + 52 * Mathf.Sqrt(u), 7 * (1 - u) + 1, Ink.Fade(Ink.White, 1 - u));
+                if (!lab) g.Burst(x, y, 4, 9 * (1 - u), 46 * (1 - u), 0, Ink.White);
+            }
             else g.Ring(x, y, size * (0.5f + u), 7 * (1 - u) + 1, Ink.Fade(f.E.Type == Ev.Armor ? Ink.Alarm : Ink.White, 1 - u));
         }
 
@@ -208,7 +215,7 @@ namespace SquareUp
             foreach (var b in B)
             {
                 One(b.Push, Ink.PushBox, 0);
-                foreach (var h in b.Hurt) One(h, b.Invulnerable ? Ink.White : b.Armored ? Ink.ArmorBox : Ink.HurtBox, b.Invulnerable ? 0.06f : 0.19f);
+                foreach (var h in b.Hurt) One(h, b.Invulnerable ? Ink.White : b.Armored ? Ink.ArmorBox : b.Parrying ? Ink.ParryBox : Ink.HurtBox, b.Invulnerable ? 0.06f : 0.19f);
             }
             foreach (var b in B) { if (b.Hit.HasValue) One(b.Hit.Value, Ink.HitBox, 0.5f); if (b.Grab.HasValue) One(b.Grab.Value, Ink.ThrowBox, 0.45f); }
             foreach (var o in s.Shots) One(o.Box, Ink.HitBox, 0.4f);

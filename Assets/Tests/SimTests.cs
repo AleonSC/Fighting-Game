@@ -130,6 +130,64 @@ namespace SquareUp
 
         [Test] public void DashButtonAloneDodgesAway() { var s = Arena("dot", "dot", 200); s.Step(Pad.Dash, 0); Assert.AreEqual(St.BackDash, s.P[0].St); }
 
+        // Dot's jab connects on frame 4 of the move. Tap this many frames before, holding or releasing after.
+        static Sim Parry(string id, int early, bool hold = false, double gap = 60)
+        {
+            var s = Arena("dot", "dot", gap); int hit = s.Chars[0].Moves[id].Startup, start = Math.Max(0, early - hit) + 1, tap = start + hit - 1 - early;
+            for (int i = 1; i <= start + hit - 1; i++) s.Step(i == start ? Keys[id] : 0, i == tap || (hold && i > tap) ? Pad.L : 0);
+            return s;
+        }
+
+        [Test] public void ParryWindowIsSixFrames([Values] bool hold)
+        {
+            for (int early = 0; early < 12; early++)
+            {
+                var s = Parry("5H", early, hold);
+                Assert.AreEqual(early < Sim.ParryWindow, Did(s, Ev.Parry), "early by " + early); Assert.AreEqual(early >= Sim.ParryWindow, Did(s, Ev.Hit));
+                Assert.AreEqual(early < Sim.ParryWindow, s.P[1].Hp == 1000);
+            }
+        }
+
+        [Test] public void ParryStopsLowsOverheadsAndUppercuts([Values("5L", "2L", "5H", "6H", "4H", "2H")] string id) => Assert.IsTrue(Did(Parry(id, 2), Ev.Parry));
+
+        [Test] public void ParryGivesAFreeHitAndStopsCancels([Values("5L", "5H", "2H")] string id)
+        {
+            var s = Parry(id, 2); double x = s.P[1].X; Run(s, 11, Pad.Special); Run(s, 1, 0, id == "2H" ? Pad.D | Pad.Light : Pad.Light); // a jab goes over the sweep
+            Assert.AreEqual(x, s.P[1].X, "no pushback");
+            Assert.Greater(Until(s, z => Did(z, Ev.Hit), 0, 0, 8), 0); Assert.Less(s.P[0].Hp, 1000); Assert.AreEqual(1000, s.P[1].Hp);
+        }
+
+        [Test] public void MashingForwardDoesNotParry()
+        {
+            var s = Arena("dot", "dot", 60); int hit = s.Chars[0].Moves["5H"].Startup;
+            // first tap 14 frames early, then every other frame
+            for (int i = 0; i < 15; i++) s.Step(i == 15 - hit ? Pad.Heavy : 0, i % 2 == 0 && i != 2 ? Pad.L : 0);
+            Assert.IsFalse(Did(s, Ev.Parry));
+        }
+
+        [Test] public void ParryNeedsAFreshTapTowardWhileStanding()
+        {
+            var s = Arena("dot", "dot", 60); Run(s, 10, 0, Pad.L); Until(s, z => Did(z, Ev.Hit) || Did(z, Ev.Parry), Pad.Light, Pad.L, 10); Assert.IsTrue(Did(s, Ev.Hit), "holding forward");
+            s = Arena("dot", "dot", 60); Until(s, z => Did(z, Ev.Hit) || Did(z, Ev.Parry), Pad.Light, Pad.L | Pad.D, 10); Assert.IsTrue(Did(s, Ev.Hit), "crouching");
+            s = Arena("dot", "dot", 60); s.Step(Pad.Light, Pad.L | Pad.Heavy); Run(s, 3); Assert.IsTrue(Did(s, Ev.Hit), "attacking");
+        }
+
+        [Test] public void ThrowsBeatParry() { var s = Arena("dot", "dot", 50); s.Step(Pad.Throw, 0); Assert.Greater(Until(s, z => z.P[1].St == St.Thrown, 0, Pad.L, 10), 0); }
+
+        [Test] public void ProjectilesAndJumpInsCanBeParried()
+        {
+            var s = Arena("dot", "dot", 300); s.Step(Pad.Special, 0); Until(s, z => z.Shots.Count > 0);
+            Until(s, z => z.P[1].X - z.Shots[0].X < 65); Assert.Greater(Until(s, z => Did(z, Ev.Parry), 0, Pad.L, 6), 0); Run(s, 1); Assert.AreEqual(0, s.Shots.Count); Assert.AreEqual(1000, s.P[1].Hp);
+            Sim Jump(int tap) { var z = Arena("dot", "dot", 90); for (int i = 0; i < 80 && !Did(z, Ev.Hit) && !Did(z, Ev.Parry); i++) z.Step(i == 0 ? Pad.U : i == 28 ? Pad.Heavy : 0, i == tap ? Pad.L : 0); return z; }
+            Assert.IsTrue(Did(Jump(-1), Ev.Hit)); Assert.IsTrue(Enumerable.Range(25, 40).Any(t => Did(Jump(t), Ev.Parry)));
+        }
+
+        [Test] public void HardCpuParriesSometimes()
+        {
+            int n = 0; for (int k = 1; k <= 10; k++) { var r = Rnd(k * 977); var s = new Sim("dot", "brick"); Cpu x = new Cpu(2, r), y = new Cpu(2, r); while (s.Phase != Phase.Match) { s.Step(x.Think(s, 0), y.Think(s, 1)); if (Did(s, Ev.Parry)) n++; } }
+            Assert.That(n, Is.InRange(3, 80));
+        }
+
         [Test] public void MirroredInputsStayMirrored()
         {
             var s = Arena("vee", "vee", 260); var r = Rnd(7); int k = 0;

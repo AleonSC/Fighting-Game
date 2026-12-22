@@ -3,10 +3,10 @@ using System.Collections.Generic;
 
 namespace SquareUp
 {
-    public enum St { Idle, WalkF, WalkB, Crouch, PreJump, Jump, Dash, BackDash, AirDash, Attack, Hit, Block, Air, Down, Wake, Land, Throwing, Thrown, Win }
+    public enum St { Idle, WalkF, WalkB, Crouch, PreJump, Jump, Dash, BackDash, AirDash, Attack, Hit, Block, Parry, Air, Down, Wake, Land, Throwing, Thrown, Win }
     public enum Part { None, Startup, Active, Recovery }
     public enum Phase { Intro, Fight, Over, Match }
-    public enum Ev { Swing, Hit, Block, Armor, Shoot, Stomp, Clash, Tech, Grab, Jump, AirJump, Dash, Land, Thud, Go, Ko, Match }
+    public enum Ev { Swing, Hit, Block, Parry, Armor, Shoot, Stomp, Clash, Tech, Grab, Jump, AirJump, Dash, Land, Thud, Go, Ko, Match }
 
     public struct Event { public Ev Type; public double X, Y; public int Pow, Dir; public bool Counter; }
 
@@ -23,7 +23,7 @@ namespace SquareUp
         public readonly List<Box> Hurt = new List<Box>(5);
         public Box? Hit, Grab;
         public Box Push;
-        public bool Invulnerable, Armored;
+        public bool Invulnerable, Armored, Parrying;
     }
 
     /// <summary>FNV-1a. Positions count to 1/1024 px.</summary>
@@ -66,9 +66,13 @@ namespace SquareUp
         public int Held, PrevHeld;
         // input buffer and double tap
         internal int BufBtn, BufDirs, BufT, TapDir, TapT, DashReq, DashT;
+        internal int ParryT, ParryDir, ParryWait; // frames left in the window, the way it faces, frames until another can open
 
         public bool Airborne => Y > 0 || St == St.Jump || St == St.AirDash || St == St.Air;
-        public bool Free => St == St.Idle || St == St.WalkF || St == St.WalkB || St == St.Crouch;
+        public bool Free => St == St.Idle || St == St.WalkF || St == St.WalkB || St == St.Crouch || St == St.Parry;
+        /// <summary>Able to block or parry.</summary>
+        public bool Guarding => !Airborne && (Free || (St == St.Land && Dur <= 4));
+        public bool Parrying => ParryT > 0 && Guarding;
         public double HalfWidth => 24 * Char.Scale;
         internal int Toward => Face > 0 ? Pad.R : Pad.L;
         internal int Away => Face > 0 ? Pad.L : Pad.R;
@@ -77,7 +81,7 @@ namespace SquareUp
         internal void AddTo(Hash h)
         {
             h.Add(X); h.Add(Y); h.Add(Vx); h.Add(Vy); h.Add(Push);
-            foreach (var v in new[] { Face, F, Contact, ContactF, Stun, Dur, Hp, Juggle, Combo, LandRec, ThrowSafe, (int)St, Held, BufBtn, BufT, DashReq, TapT }) h.Add(v);
+            foreach (var v in new[] { Face, F, Contact, ContactF, Stun, Dur, Hp, Juggle, Combo, LandRec, ThrowSafe, (int)St, Held, BufBtn, BufT, DashReq, TapT, ParryT, ParryDir, ParryWait }) h.Add(v);
             h.Add(Low); h.Add(Knocked); h.Add(AirUsed); h.Add(CanAirJump); h.Add(CanAirDash);
         }
         // Snapping to a fine grid each frame keeps different processors in step online.
@@ -121,6 +125,7 @@ namespace SquareUp
                 case St.Dash: return Pose.Dash;
                 case St.BackDash: return Pose.BackDash;
                 case St.AirDash: return Vx * Face > 0 ? Pose.AirDash : Pose.Jump;
+                case St.Parry: return Pose.Parry;
                 case St.Block: return Low ? Pose.BlockLow : Pose.Block;
                 case St.Hit: return Pose.Mix(Low ? Pose.HitLow : Pose.Hit, Low ? Pose.Crouch : Pose.Idle, Stun < 6 ? 1 - Stun / 6.0 : 0);
                 case St.Air: case St.Thrown: return Pose.Air;
@@ -143,7 +148,7 @@ namespace SquareUp
         {
             var q = GetPose();
             bool low = St == St.Crouch || St == St.PreJump || St == St.Land || (Low && (St == St.Block || St == St.Hit)) || (St == St.Attack && Move.Low);
-            var o = new Boxes { Push = World(-24, 0, 24, low ? 96 : 140), Invulnerable = Invulnerable, Armored = Armored };
+            var o = new Boxes { Push = World(-24, 0, 24, low ? 96 : 140), Invulnerable = Invulnerable, Armored = Armored, Parrying = Parrying };
             if (St == St.Down || St == St.Wake) o.Push.Y1 = Y + 30;
             double hx = q[0], hy = q[1], cx = q[2], cy = q[3];
             o.Hurt.Add(World(q[4] - 22, q[5] - 22, q[4] + 22, q[5] + 24));
@@ -179,6 +184,7 @@ namespace SquareUp
         const int BufferFrames = 6;
         public const int DashDodge = 9, BackDodge = 7, AirDodge = 8; // invulnerable frames
         const int DashTotal = 16, BackTotal = 22, AirTotal = 14;
+        public const int ParryWindow = 6, ParryLock = 20; // a tap parries for 6 frames, and mashing won't open another for 20
         const double JumpSpeed = 15, AirJumpSpeed = 11;
 
         public readonly Character[] Chars;
@@ -297,6 +303,9 @@ namespace SquareUp
             if (p.TapT > 0) p.TapT--;
             if (p.DashReq != 0 && !frozen && p.DashT-- <= 0) p.DashReq = 0;
             if ((i & ~p.PrevHeld & Pad.Dash) != 0) { p.DashReq = d != 0 ? d : p.Away; p.DashT = BufferFrames; } // no direction: dodge away
+            // a fresh tap toward the opponent opens the parry window
+            if (!frozen) { if (p.ParryT > 0) p.ParryT--; if (p.ParryWait > 0) p.ParryWait--; }
+            if (d == p.Toward && d != (p.PrevHeld & 3) && (i & Pad.D) == 0 && p.ParryWait == 0) { p.ParryT = ParryWindow; p.ParryDir = d; p.ParryWait = ParryLock; }
             // double tap inside 12 frames
             if (d != 0 && (i & Pad.D) == 0 && d != (p.PrevHeld & 3))
             {
@@ -370,6 +379,10 @@ namespace SquareUp
             switch (p.St)
             {
                 case St.Idle: case St.WalkF: case St.WalkB: case St.Crouch: Neutral(p, o); break;
+                case St.Parry: // free to act at once: this only holds the pose until you do
+                    p.Vx = 0;
+                    if (p.F > 10 || p.Held != 0 || p.BufT > 0 || p.DashReq != 0 || Phase != Phase.Fight) ToNeutral(p, o);
+                    break;
                 case St.PreJump:
                     if (p.F > 4)
                     {
@@ -443,7 +456,7 @@ namespace SquareUp
         void UpdateAttack(Fighter p, Fighter o)
         {
             var m = p.Move;
-            if (p.Contact > 0 && p.BufT > 0 && p.F - p.ContactF <= 10 && m.Cancel != "")
+            if (p.Contact > 0 && p.Contact != Parried && p.BufT > 0 && p.F - p.ContactF <= 10 && m.Cancel != "")
             {
                 var id = Pick(p);
                 if (id != null)
@@ -540,13 +553,14 @@ namespace SquareUp
         static bool Blocks(Fighter d, Guard g, int dir)
         {
             if (d.Airborne) return false;
-            bool ready = d.Free || (d.St == St.Land && d.Dur <= 4);
-            if (d.St != St.Block && !(ready && (d.Held & (dir > 0 ? Pad.R : Pad.L)) != 0)) return false;
+            if (d.St != St.Block && !(d.Guarding && (d.Held & (dir > 0 ? Pad.R : Pad.L)) != 0)) return false;
             bool low = (d.Held & Pad.D) != 0;
             return g == Guard.Low ? low : g != Guard.High || !low;
         }
 
         struct Contact { public Fighter A, D; public Move M; public int Dir; public double X, Y; public bool Melee; }
+
+        const int Parried = 3; // Fighter.Contact: 1 blocked, 2 hit, 3 parried
 
         void Strike(Contact c)
         {
@@ -555,6 +569,14 @@ namespace SquareUp
             Stop = Math.Max(Stop, pow == 3 ? 12 : pow == 2 ? 10 : 7);
             void Touch(int kind) { if (c.Melee) { a.Contact = kind; a.ContactF = a.F; } }
 
+            if (d.Parrying && d.ParryDir == (c.Dir > 0 ? Pad.L : Pad.R))
+            {
+                // no damage or pushback. The attacker has to finish the move and can't cancel it; the defender can act now.
+                Stop = Math.Max(Stop, 12); Touch(Parried);
+                d.Set(St.Parry); d.Low = false; d.Vx = d.Push = 0; d.Face = -c.Dir;
+                d.ParryT = 1; d.ParryWait = 0; // covers anything else landing this frame; the next hit needs a new tap
+                Emit(Ev.Parry, c.X, c.Y, 2, false, c.Dir); return;
+            }
             if (d.Armored)
             {
                 d.ArmorUsed = true; d.Hp = Math.Max(1, d.Hp - Round0(m.Damage / 2.0));

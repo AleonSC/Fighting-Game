@@ -11,7 +11,7 @@ namespace SquareUp
         struct Look { public St St; public Move Move; public int F; public double Y; }
 
         readonly int react, wait;
-        readonly double block, punish, confirm, antiAir, tech;
+        readonly double block, punish, confirm, antiAir, tech, parry;
         readonly Queue<int> plan = new Queue<int>();
         readonly Queue<Look> seen = new Queue<Look>();
         readonly Func<double> rnd;
@@ -20,14 +20,16 @@ namespace SquareUp
         public Cpu(int level, Func<double> random = null)
         {
             rnd = random ?? new Random().NextDouble;
-            if (level <= 0) { react = 28; block = 0.35; punish = 0.25; confirm = 0.2; antiAir = 0.2; tech = 0.1; wait = 26; }
-            else if (level == 1) { react = 19; block = 0.62; punish = 0.6; confirm = 0.6; antiAir = 0.5; tech = 0.35; wait = 12; }
-            else { react = 13; block = 0.85; punish = 0.9; confirm = 0.92; antiAir = 0.8; tech = 0.6; wait = 4; }
+            if (level <= 0) { react = 28; block = 0.35; punish = 0.25; confirm = 0.2; antiAir = 0.2; tech = 0.1; parry = 0; wait = 26; }
+            else if (level == 1) { react = 19; block = 0.62; punish = 0.6; confirm = 0.6; antiAir = 0.5; tech = 0.35; parry = 0.08; wait = 12; }
+            else { react = 13; block = 0.85; punish = 0.9; confirm = 0.92; antiAir = 0.8; tech = 0.6; parry = 0.2; wait = 4; }
         }
 
         bool Yes(double p) => rnd() < p;
         void Hold(int mask, int frames) { for (int i = 0; i < frames; i++) plan.Enqueue(mask); }
         void Tap(int dir, int button) { plan.Enqueue(dir | button); plan.Enqueue(dir | button); plan.Enqueue(dir); }
+        // forward has to be a fresh press, timed to land just before the hit
+        void Parry(int fwd, int hitIn) { Hold(0, Math.Max(1, hitIn - 3)); Hold(fwd, 4); }
         int Next() => plan.Count > 0 ? plan.Dequeue() : 0;
 
         public int Think(Sim s, int i)
@@ -72,9 +74,12 @@ namespace SquareUp
             // defend against what was seen
             Projectile shot = null;
             foreach (var p in s.Shots) if (p.Owner != i && Math.Abs(p.X - me.X) < 130 && Math.Sign(p.Vx) == Math.Sign(me.X - p.X)) { shot = p; break; }
+            if (shot != null && me.Free && Yes(parry)) { Parry(fwd, (int)((Math.Abs(shot.X - me.X) - shot.R - 24) / Math.Abs(shot.Vx))); return Next(); }
             if (shot != null && me.Free && Yes(block * 0.3)) { Tap(fwd, Pad.Dash); return Next(); } // dodge through it
             if (shot != null && Yes(block + 0.1)) { Hold(shot.Ground ? back | Pad.D : back, 12); return Next(); }
             bool swinging = mv != null && v.St == St.Attack;
+            int hitIn = swinging ? mv.Startup - v.F - react : 0; // only slow moves leave time to react
+            if (me.Free && hitIn > 1 && hitIn < 12 && mv.Grab == 0 && mv.Shot == null && gap < 210 && Yes(parry)) { Parry(fwd, hitIn); return Next(); }
             if (me.Free && swinging && v.F < mv.Startup && gap < 210 && Yes(block * 0.12)) { Tap(back, Pad.Dash); return Next(); }
             if (me.St == St.Block || (swinging && v.F < mv.Startup + mv.Active && gap < 210))
             {

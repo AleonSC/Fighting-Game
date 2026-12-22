@@ -26,6 +26,7 @@ namespace SquareUp
             Jump    = { 0,88, 4,130, 10,162, 36,138, -18,118, 20,40, -14,28 },
             Block   = { -6,78, -6,124, -4,156, 26,152, 24,130, 22,0, -28,0 },
             BlockLow = { -8,42, -2,82, 2,110, 30,108, 28,88, 26,0, -28,0 },
+            Parry   = { 8,78, 14,124, 20,158, 62,150, -10,106, 34,0, -28,0 },
             Hit     = { -4,80, -16,122, -26,150, 10,108, -34,100, 22,0, -26,0 },
             HitLow  = { -8,42, -10,80, -18,106, 16,70, -34,66, 26,0, -28,0 },
             Air     = { 0,72, -18,100, -40,116, 8,128, -46,140, 42,66, 32,46 },
@@ -113,7 +114,7 @@ namespace SquareUp
         public static readonly int RulesHash = HashRules();
         static int HashRules()
         {
-            var h = new Hash(); h.Add(1); // bump this when the rules in Sim change
+            var h = new Hash(); h.Add(2); // bump this when the rules in Sim change
             foreach (var c in All)
             {
                 h.Add(c.Hp); h.Add(c.Scale); h.Add(c.Walk); h.Add(c.Back); h.Add(c.Jump); h.Add(c.Dash);

@@ -13,6 +13,7 @@ A 1v1 fighting game in Unity: simple shapes, exact hitboxes.
 Against the CPU and in training you can also move with the arrows and attack with J, K, L, I. P pauses, B shows hitboxes, M mutes. In training: N steps one frame, R resets, V changes the dummy.
 
 - **Block:** hold away. Add down for lows; stand for jumps and overheads.
+- **Parry:** tap toward your opponent up to 6 frames before a hit lands. You take nothing and can act at once while they finish the move. It stops strikes and projectiles, not throws, only works on the ground, and mashing won't work: one try every 20 frames.
 - **Dash:** press dash with a direction (none = away), or double tap. The start can't be hit, so it doubles as a dodge. Works once per jump in mid-air.
 - **Double jump:** press up again in the air.
 - **Escape a throw:** press throw.
