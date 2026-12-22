@@ -88,7 +88,7 @@ namespace SquareUp
         public void Draw(Shapes g, Sim s, float W, bool lab)
         {
             Fighter A = s.P[0], B = s.P[1];
-            float ax = (float)A.X, bx = (float)B.X, lim = Mathf.Max(0, (float)Sim.Wall - W / 2), edge = W / 2 - 40;
+            float ax = (float)A.X, bx = (float)B.X, lim = Mathf.Max(0, (float)Sim.Wall + 45 - W / 2), edge = W / 2 - 40;
             camX += (Mathf.Clamp((ax + bx) / 2, -lim, lim) - camX) * 0.25f;
             camX = Mathf.Clamp(camX, Mathf.Max(ax, bx) - edge, Mathf.Min(ax, bx) + edge); // both fighters stay in view
             camX = Mathf.Clamp(camX, -lim, lim);
@@ -146,7 +146,7 @@ namespace SquareUp
                 }
                 g.Rect(0, Floor, W, 7, Ink.PlumLit);
             }
-            g.Rect(X(-Sim.Wall) - 60, 0, 60, Floor, Ink.Dark); g.Rect(X(Sim.Wall), 0, 60, Floor, Ink.Dark);
+            if (lab) { g.Rect(X(-Sim.Wall) - 2, 0, 2, Floor, Ink.PushBox); g.Rect(X(Sim.Wall), 0, 2, Floor, Ink.PushBox); }
         }
 
         static void Shot(Shapes g, Projectile o, float x, float y)
