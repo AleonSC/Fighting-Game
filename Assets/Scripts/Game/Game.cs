@@ -19,7 +19,7 @@ namespace SquareUp
         Shapes g; View view; Sfx sfx; Camera cam; Font display, text;
         readonly Controls controls = new Controls();
         Sim sim; Cpu cpu;
-        float W = 960, scale = 1, offX, offY, acc;
+        float W = 960, scale = 1, offX, offY, acc, pace = 1 / 60f;
 
         int[] pick = { 0, 1 };
         Mode mode; int level = 1; Dummy dummy; Card card; int moveTab;
@@ -95,10 +95,10 @@ namespace SquareUp
 
         void TickOnline()
         {
-            if (!net.Ready()) return; // waiting for the other side: keep the presses for the next frame
+            if (!net.Ready()) { view.Hold(); return; } // waiting for the other side: keep the presses for the next frame
             net.Advance((card == Card.None ? controls.Take(0) : 0) | (rematch ? Pad.Rematch : 0));
             foreach (var e in net.Roll.Fresh) sfx.Play(e);
-            view.Tick(sim, net.Roll.Fresh);
+            view.Tick(sim, net.Roll.Fresh, net.Roll.Rewinds);
             // only trust the result once it is too old to be rewound
             matchFrames = sim.Phase == Phase.Match ? matchFrames + 1 : 0;
             if (matchFrames == Rollback.MaxGuess + 2) { card = Card.Results; focus = "restart"; }
@@ -135,7 +135,7 @@ namespace SquareUp
                 controls.Poll(mode == Mode.Two);
                 float dt = Mathf.Min(0.1f, Time.unscaledDeltaTime);
                 if (Mathf.Abs(dt - Frame) < 0.0012f) dt = Frame; // lock to 60 Hz displays: no dropped or doubled frames
-                acc += dt;
+                acc += dt; pace += (dt - pace) * 0.05f;
                 int n = 0;
                 while (acc >= Frame - 0.00001f && n++ < 5) { acc -= Frame; TickOnce(); }
                 if (n >= 5) acc = 0;
@@ -162,7 +162,7 @@ namespace SquareUp
         void TickOnce()
         {
             if (mode == Mode.Online) { if (net != null) TickOnline(); return; }
-            if (paused && !stepOnce) return;
+            if (paused && !stepOnce) { view.Hold(); return; }
             stepOnce = false;
             int a = controls.Take(0), b = mode == Mode.Two ? controls.Take(1) : mode == Mode.Cpu ? cpu.Think(sim, 1) : DummyInput();
             sim.Step(a, b);
@@ -244,7 +244,8 @@ namespace SquareUp
                 if (mode == Mode.Online) g.Circle(W * 0.74f, 306 - 96 * 1.02f, 108 * 1.02f, Ink.SunPale);
                 for (int i = 0; i < (mode == Mode.Online ? 1 : 2); i++) View.Portrait(g, Roster.All[pick[i]], i, W * (i == 0 ? 0.26f : 0.74f), 306, 1.02f, Time.unscaledTime * 60);
             }
-            else { view.Draw(g, sim, W, showBoxes); Bars(); }
+            else // displays above 60 Hz get frames in between
+            { view.Draw(g, sim, W, showBoxes, pace < Frame * 0.9f ? Mathf.Clamp01(acc / Frame) : 1); Bars(); }
             // cover anything that spilled outside the frame
             const float far = 3000;
             g.Rect(-far, -far, far, 2 * far, Ink.Dark); g.Rect(W, -far, far, 2 * far, Ink.Dark); g.Rect(-far, -far, 2 * far, far, Ink.Dark); g.Rect(-far, H, 2 * far, far, Ink.Dark);

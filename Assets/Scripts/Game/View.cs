@@ -18,28 +18,39 @@ namespace SquareUp
     {
         public const float H = 540, Floor = 428;
 
-        class Ghost { public double[] Q; public double X, Y; public int Face, Side, Age; public Shape Shape; public float K; }
+        class Ghost { public double[] Q; public float X, Y, Turn; public int Side, Age; public Shape Shape; public float K; }
         readonly List<Ghost> ghosts = new List<Ghost>();
         class Fx { public Event E; public int Age, Life; public float Turn; public bool Dust; }
 
         readonly List<Fx> fx = new List<Fx>();
-        readonly double[][] shown = new double[2][];
-        readonly int[] shownFace = new int[2], flash = new int[2];
+        readonly int[] flash = new int[2];
         readonly List<Vector2>[] trail = { new List<Vector2>(), new List<Vector2>() };
         public readonly float[] Lag = { 1, 1 };
-        float shake, camX, zoom = 1;
-        int clock;
+        int clock, rewinds; float width = 960;
+
+        /// <summary>Everything that moves, as of one simulated frame. Fast displays draw a blend of the last two.</summary>
+        class Snap
+        {
+            public readonly double[][] Pose = new double[2][];
+            public readonly float[] X = new float[2], Y = new float[2], Turn = new float[2], Wind = new float[2], Lift = new float[2];
+            public readonly float?[] Shot = new float?[2];
+            public float Cam, Zoom = 1, Shake;
+        }
+        Snap was = new Snap(), now = new Snap();
+        Motion[] body = { new Motion(), new Motion() };
 
         public void Reset()
         {
-            fx.Clear(); ghosts.Clear(); shake = camX = 0; zoom = 1;
-            for (int i = 0; i < 2; i++) { shown[i] = null; flash[i] = 0; trail[i].Clear(); Lag[i] = 1; }
+            fx.Clear(); ghosts.Clear(); was = now = new Snap(); body = new[] { new Motion(), new Motion() };
+            for (int i = 0; i < 2; i++) { flash[i] = 0; trail[i].Clear(); Lag[i] = 1; }
         }
 
         /// <summary>Call once per simulated frame.</summary>
-        public void Tick(Sim s, List<Event> events)
+        public void Tick(Sim s, List<Event> events, int corrections = 0)
         {
             clock++;
+            bool corrected = corrections != rewinds; rewinds = corrections;
+            was = now; now = new Snap { Cam = was.Cam, Zoom = was.Zoom, Shake = was.Shake * 0.8f };
             foreach (var e in events)
             {
                 switch (e.Type)
@@ -51,30 +62,22 @@ namespace SquareUp
                         fx.Add(new Fx { E = e, Life = 14, Dust = true }); break;
                 }
                 if (e.Type == Ev.Parry) flash[(e.Dir > 0) == (s.P[0].X < s.P[1].X) ? 1 : 0] = 4;
-                if (e.Type == Ev.Hit) { shake = e.Pow * 3; if (e.Dir != 0) flash[(e.Dir > 0) == (s.P[0].X < s.P[1].X) ? 1 : 0] = 4; }
-                if (e.Type == Ev.Thud) shake = 5;
+                if (e.Type == Ev.Hit) { now.Shake = e.Pow * 2.4f; if (e.Dir != 0) flash[(e.Dir > 0) == (s.P[0].X < s.P[1].X) ? 1 : 0] = 4; }
+                if (e.Type == Ev.Thud) now.Shake = 4;
             }
             fx.RemoveAll(f => ++f.Age >= f.Life);
-            shake *= 0.8f;
             if (s.Stop == 0) ghosts.RemoveAll(h => ++h.Age >= 10);
 
             for (int i = 0; i < 2; i++)
             {
                 var p = s.P[i];
-                var q = (double[])p.GetPose().Clone();
-                float k = (float)p.Char.Scale;
-                if (p.St == St.WalkF || p.St == St.WalkB)
-                {
-                    double ph = p.X * p.Face / (15 * k), c = System.Math.Cos(ph), n = System.Math.Sin(ph);
-                    q[10] = 26 * c; q[11] = 13 * System.Math.Max(0, -n); q[12] = -26 * c; q[13] = 13 * System.Math.Max(0, n);
-                }
-                else if (p.St == St.Idle) Bob(q, clock / 11f + i * 2, 1.8f);
-                // attacks are drawn exactly; everything else eases between poses
-                float u = p.St == St.Attack || s.Stop > 0 ? 1 : p.St == St.Air || p.St == St.Hit || p.St == St.Block ? 0.6f : 0.35f;
-                shown[i] = shown[i] != null && shownFace[i] == p.Face ? Pose.Mix(shown[i], q, u) : q;
-                shownFace[i] = p.Face;
+                float k = (float)p.Char.Scale; var m = body[i];
+                m.Tick(p, clock, s.Stop > 0, corrected);
+                var q = m.Pose;
+                now.Pose[i] = q; now.X[i] = m.X; now.Y[i] = m.Y; now.Turn[i] = m.Turn; now.Wind[i] = m.Wind; now.Lift[i] = m.Lift;
+                if (was.Pose[i] == null || Mathf.Abs(was.X[i] - m.X) > 120) { was.Pose[i] = q; was.X[i] = m.X; was.Y[i] = m.Y; was.Turn[i] = m.Turn; was.Wind[i] = m.Wind; was.Lift[i] = m.Lift; }
 
-                if (p.Dodging && p.F % 2 == 1 && s.Stop == 0) ghosts.Add(new Ghost { Q = shown[i], X = p.X, Y = p.Y, Face = p.Face, Side = i, Shape = p.Char.Shape, K = k });
+                if (p.Dodging && p.F % 2 == 1 && s.Stop == 0) ghosts.Add(new Ghost { Q = q, X = m.X, Y = m.Y, Turn = m.Turn, Side = i, Shape = p.Char.Shape, K = k });
 
                 var t = trail[i];
                 if (p.St == St.Attack && p.Move.Grab == 0 && p.Move.Shot == null && p.F >= p.Move.Startup - 2 && p.F <= p.Move.Startup + p.Move.Active)
@@ -88,24 +91,44 @@ namespace SquareUp
                 if (h > Lag[i]) Lag[i] = h; else if (p.Combo == 0 || p.St == St.Down) Lag[i] += (h - Lag[i]) * 0.12f;
                 if (flash[i] > 0) flash[i]--;
             }
+            foreach (var o in s.Shots) now.Shot[o.Owner] = (float)o.X;
+            Camera(s);
+        }
+        /// <summary>Call instead of Tick when the fight stood still for a frame.</summary>
+        public void Hold() => was = now;
+
+        void Camera(Sim s)
+        {
+            float ax = now.X[0], bx = now.X[1], lim = Mathf.Max(0, (float)Sim.Wall + 45 - width / 2), edge = width / 2 - 40;
+            float cam = now.Cam + (Mathf.Clamp((ax + bx) / 2, -lim, lim) - now.Cam) * 0.2f;
+            cam = Mathf.Clamp(cam, Mathf.Max(ax, bx) - edge, Mathf.Min(ax, bx) + edge); // both fighters stay in view
+            now.Cam = Mathf.Clamp(cam, -lim, lim);
+            // zoom out just enough to keep the highest head below the health bars, then drift back
+            float Top(Fighter p) => (float)(p.Y + 190 * p.Char.Scale);
+            float want = Mathf.Clamp((Floor - 46) / Mathf.Max(Top(s.P[0]), Top(s.P[1])), 0.75f, 1);
+            now.Zoom += (want - now.Zoom) * (want < now.Zoom ? 0.35f : 0.1f);
         }
 
-        static void Bob(double[] q, float t, float size) { double b = System.Math.Sin(t) * size; for (int j = 1; j < 10; j += 2) q[j] += b; }
+        internal static void Bob(double[] q, float t, float size) { double b = System.Math.Sin(t) * size; for (int j = 1; j < 10; j += 2) q[j] += b; }
 
-        public void Draw(Shapes g, Sim s, float W, bool lab)
+        /// <summary>blend: how far to draw between the last two frames, 1 being the latest.</summary>
+        public void Draw(Shapes g, Sim s, float W, bool lab, float blend)
         {
+            width = W;
+            if (lab) blend = 1; // the hitbox view shows exact frames
+            float Mid(float a, float b) => a + (b - a) * blend;
+            float time = clock - 1 + blend, zoom = Mid(was.Zoom, now.Zoom), camX = Mid(was.Cam, now.Cam), shake = Mid(was.Shake, now.Shake);
             Fighter A = s.P[0], B = s.P[1];
-            float ax = (float)A.X, bx = (float)B.X, lim = Mathf.Max(0, (float)Sim.Wall + 45 - W / 2), edge = W / 2 - 40;
-            camX += (Mathf.Clamp((ax + bx) / 2, -lim, lim) - camX) * 0.25f;
-            camX = Mathf.Clamp(camX, Mathf.Max(ax, bx) - edge, Mathf.Min(ax, bx) + edge); // both fighters stay in view
-            camX = Mathf.Clamp(camX, -lim, lim);
-            float sx = shake > 0.4f ? Mathf.Sin(clock * 2.1f) * shake : 0;
+            float sx = shake > 0.4f ? Mathf.Sin(time * 2.1f) * shake : 0;
             float X(double x) => (float)x - camX + W / 2 + sx;
             float Y(double y) => Floor - (float)y;
+            float[] px = new float[2], py = new float[2];
+            for (int i = 0; i < 2; i++)
+            {
+                bool exact = lab || now.Pose[i] == null;
+                px[i] = exact ? (float)s.P[i].X : Mid(was.X[i], now.X[i]); py[i] = exact ? (float)s.P[i].Y : Mid(was.Y[i], now.Y[i]);
+            }
 
-            // zoom out just enough to keep the highest head below the health bars
-            float Top(Fighter p) => (float)(p.Y + 190 * p.Char.Scale);
-            zoom += (Mathf.Clamp((Floor - 46) / Mathf.Max(Top(A), Top(B)), 0.75f, 1) - zoom) * 0.35f;
             g.Save(); g.Translate(W / 2, Floor); g.Scale(zoom, zoom); g.Translate(-W / 2, -Floor);
 
             Stage(g, W, lab, X);
@@ -113,30 +136,54 @@ namespace SquareUp
             for (int j = 0; j < 2; j++)
             {
                 var p = s.P[j];
-                g.Ellipse(X(p.X), Floor + 9, Mathf.Max(16, 44 * (float)p.Char.Scale - (float)p.Y * 0.1f), 6, Ink.Fade(Ink.Lab, 0.4f));
+                g.Ellipse(X(px[j]), Floor + 9, Mathf.Max(16, 44 * (float)p.Char.Scale - py[j] * 0.1f), 6, Ink.Fade(Ink.Lab, 0.4f));
             }
             if (!lab) foreach (var h in ghosts) // afterimages while a dash can't be hit
             {
-                g.Alpha = 0.32f * (1 - h.Age / 10f);
-                Body(g, h.Q, h.Shape, h.Side, X(h.X), Y(h.Y), h.Face, h.K, 0, 0, true, false);
+                g.Alpha = 0.32f * (1 - (h.Age - 1 + blend) / 10f);
+                Body(g, h.Q, h.Shape, h.Side, X(h.X), Y(h.Y), h.Turn, h.K, 0, 0, 0, true, false);
             }
             g.Alpha = 1;
             for (int j = 0; j < 2; j++)
             {
                 int i = j == 0 ? 1 - front : front; var p = s.P[i]; var t = trail[i];
-                if (!lab) for (int n = 1; n < t.Count; n++)
-                {
-                    float f = (float)n / t.Count;
-                    g.Line(X(t[n - 1].x), Y(t[n - 1].y), X(t[n].x), Y(t[n].y), 5 + 17 * f, Ink.Fade(Ink.White, 0.6f * f));
-                }
+                if (!lab) Swoosh(g, t, blend, X, Y);
                 float buzz = s.Stop > 0 && (p.St == St.Hit || p.St == St.Air) ? (s.Stop % 2 == 0 ? -3 : 3) : 0;
                 bool white = (flash[i] > 0 && !lab) || (p.Armored && clock % 6 < 3), sore = p.St == St.Hit || p.St == St.Air || p.St == St.Down || p.St == St.Thrown;
-                Body(g, lab || shown[i] == null ? p.GetPose() : shown[i], p.Char.Shape, i, X(p.X) + buzz, Y(p.Y), p.Face, (float)p.Char.Scale, clock + i * 70, (float)p.Vx, white, sore);
+                if (lab || now.Pose[i] == null) Body(g, p.GetPose(), p.Char.Shape, i, X(p.X) + buzz, Y(p.Y), p.Face, (float)p.Char.Scale, time + i * 70, (float)System.Math.Abs(p.Vx), 0, white, sore);
+                else Body(g, Pose.Mix(was.Pose[i], now.Pose[i], blend), p.Char.Shape, i, X(px[i]) + buzz, Y(py[i]), Mid(was.Turn[i], now.Turn[i]), (float)p.Char.Scale, time + i * 70,
+                    Mid(was.Wind[i], now.Wind[i]), Mid(was.Lift[i], now.Lift[i]), white, sore);
             }
-            foreach (var o in s.Shots) Shot(g, o, X(o.X), Y(o.Y));
-            foreach (var f in fx) Effect(g, f, X(f.E.X), Y(f.E.Y), lab);
+            foreach (var o in s.Shots) { float to = (float)o.X, from = was.Shot[o.Owner] ?? to; Shot(g, o, X(Mathf.Abs(to - from) < 40 ? Mid(from, to) : to), Y(o.Y)); }
+            foreach (var f in fx) Effect(g, f, (f.Age - 1 + blend) / f.Life, X(f.E.X), Y(f.E.Y), lab);
             if (lab) DrawBoxes(g, s, X, Y);
             g.Restore();
+        }
+
+        readonly List<Vector2> curve = new List<Vector2>();
+        /// <summary>The sweep behind a strike, rounded off between frames.</summary>
+        void Swoosh(Shapes g, List<Vector2> t, float blend, System.Func<double, float> X, System.Func<double, float> Y)
+        {
+            if (t.Count < 2) return;
+            curve.Clear(); const int cuts = 5;
+            void Add(Vector2 v) // skipping repeats, from a limb held still
+            {
+                var at = new Vector2(X(v.x), Y(v.y));
+                if (curve.Count == 0 || (at - curve[curve.Count - 1]).magnitude > 0.5f) curve.Add(at);
+            }
+            for (int n = 0; n + 1 < t.Count; n++)
+            {
+                Vector2 a = t[Mathf.Max(0, n - 1)], b = t[n], c = t[n + 1], d = t[Mathf.Min(t.Count - 1, n + 2)];
+                float end = n + 2 == t.Count ? blend : 1;
+                for (int i = 0; i < cuts; i++)
+                {
+                    float u = end * i / cuts, u2 = u * u, u3 = u2 * u;
+                    var v = (b * 2 + (c - a) * u + (a * 2 - b * 5 + c * 4 - d) * u2 + (b * 3 - a - c * 3 + d) * u3) * 0.5f;
+                    Add(v);
+                }
+                if (n + 2 == t.Count) Add(b + (c - b) * end);
+            }
+            g.Ribbon(curve, 8, 26, Ink.Fade(Ink.White, 0.85f));
         }
 
         static void Stage(Shapes g, float W, bool lab, System.Func<double, float> X)
@@ -180,9 +227,9 @@ namespace SquareUp
             g.Circle(x, y, r, Ink.Main[o.Owner]); g.Circle(x, y, r * 0.55f, Ink.White);
         }
 
-        static void Effect(Shapes g, Fx f, float x, float y, bool lab)
+        static void Effect(Shapes g, Fx f, float u, float x, float y, bool lab)
         {
-            float u = (float)f.Age / f.Life, size = 16 + f.E.Pow * 13;
+            float size = 16 + f.E.Pow * 13;
             if (f.Dust)
             {
                 foreach (int d in new[] { -1, 1 }) g.Circle(x + d * (12 + u * 34 * f.E.Pow), Floor - 2 - u * 8, (5 + 4 * f.E.Pow) * (1 - u * 0.5f), Ink.Fade(Ink.Paper, 0.7f * (1 - u)));
@@ -235,13 +282,13 @@ namespace SquareUp
             g.RoundRect(-10, -7, 25, 14, 7, c); g.Restore();
         }
 
-        public static void Body(Shapes g, double[] pose, Shape shape, int side, float x, float y, int face, float k, float t, float wind, bool white, bool sore)
+        public static void Body(Shapes g, double[] pose, Shape shape, int side, float x, float y, float turn, float k, float t, float wind, float lift, bool white, bool sore)
         {
             float Q(int i) => (float)pose[i];
             Color32 main = white ? Ink.White : Ink.Main[side], deep = white ? Ink.White : Ink.Deep[side], lite = white ? Ink.White : Ink.Light[side], pale = white ? Ink.White : Ink.Paper;
             float hx = Q(0), hy = Q(1), cx = Q(2), cy = Q(3), ex = Q(4), ey = Q(5);
             float w = shape == Shape.Square ? 19 : shape == Shape.Triangle ? 13 : 15;
-            g.Save(); g.Translate(x, y); g.Scale(face * k, -k);
+            g.Save(); g.Translate(x, y); g.Scale((turn < 0 ? -1 : 1) * Mathf.Max(0.35f, Mathf.Abs(turn)) * k, -k); // narrows while turning round
 
             Limb(g, cx - 4, cy, Q(8), Q(9), 37, 1, w, deep); g.Circle(Q(8), Q(9), 11, deep);
             Limb(g, hx - 4, hy, Q(12), Q(13), 45, -1, w + 2, deep); Foot(g, Q(12), Q(13), hx, hy, deep);
@@ -256,11 +303,11 @@ namespace SquareUp
             g.Rect(-4, -belt, 7, belt * 2, pale); g.Restore();
 
             // headband tails
-            float gust = Mathf.Abs(wind);
+            float gust = wind;
             for (int n = 0; n < 2; n++)
             {
                 float wave = Mathf.Sin(t / 9 + n * 1.4f) * 5;
-                g.Curve(ex - 18, ey + 8, ex - 32, ey + 10 + wave - n * 6, ex - 46 - gust * 1.5f, ey - 4 - n * 11 - wave + gust * 2, 6, pale);
+                g.Curve(ex - 18, ey + 8, ex - 32, ey + 10 + wave - n * 6 - lift * 0.6f, ex - 46 - gust * 1.5f, ey - 4 - n * 11 - wave + gust * 2 - lift * 1.8f, 6, pale);
             }
 
             g.Save(); g.Translate(ex, ey); g.Rotate(Mathf.Clamp(a - Mathf.PI / 2, -1.6f, 1.6f) * 0.6f);
@@ -295,7 +342,7 @@ namespace SquareUp
             g.Circle(x, floor - 96 * k, 108 * k, Ink.SunPale);
             g.Ellipse(x, floor + 4, 62 * k, 8, Ink.Dark);
             var q = (double[])Pose.Idle.Clone(); Bob(q, t / 11 + side * 2, 2);
-            Body(g, q, c.Shape, side, x + (side == 0 ? -8 : 8) * k, floor, side == 0 ? 1 : -1, k * (float)c.Scale, t + side * 70, 0, false, false);
+            Body(g, q, c.Shape, side, x + (side == 0 ? -8 : 8) * k, floor, side == 0 ? 1 : -1, k * (float)c.Scale, t + side * 70, 0, 0, false, false);
         }
     }
 }

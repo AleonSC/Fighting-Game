@@ -124,6 +124,21 @@ namespace SquareUp
             Arc(bx, by, r, r, a - Mathf.PI / 2, Mathf.PI, 9); Arc(ax, ay, r, r, a + Mathf.PI / 2, Mathf.PI, 9);
             Fill(c);
         }
+        /// <summary>A tapering, fading band through the points: thin and clear at the first, full at the last.</summary>
+        public void Ribbon(List<Vector2> p, float thin, float thick, Color32 c)
+        {
+            if (p.Count < 2) return;
+            c = Tint(c); int first = verts.Count;
+            for (int i = 0; i < p.Count; i++)
+            {
+                Vector2 d = (p[Mathf.Min(i + 1, p.Count - 1)] - p[Mathf.Max(i - 1, 0)]).normalized, side = new Vector2(-d.y, d.x);
+                float f = (float)i / (p.Count - 1), h = (thin + (thick - thin) * f) / 2;
+                Color32 k = c, clear = c; k.a = (byte)(c.a * Mathf.Sqrt(f)); clear.a = 0;
+                Vector2 At(Vector2 v) => new Vector2(m.A * v.x + m.C * v.y + m.E, m.B * v.x + m.D * v.y + m.F);
+                Vert(At(p[i] - side * (h + soft)), clear); Vert(At(p[i] - side * h), k); Vert(At(p[i] + side * h), k); Vert(At(p[i] + side * (h + soft)), clear);
+            }
+            for (int i = 0; i + 1 < p.Count; i++) for (int k = 0; k < 3; k++) { int a = first + i * 4 + k; Quad(a, a + 4, a + 5, a + 1); }
+        }
         public void Curve(float ax, float ay, float qx, float qy, float bx, float by, float width, Color32 c)
         {
             float px = ax, py = ay;

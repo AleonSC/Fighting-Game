@@ -99,28 +99,30 @@ namespace SquareUp
             St == St.Down || St == St.Wake || St == St.Thrown || St == St.Throwing || St == St.Win ||
             Dodging || (St == St.Air && (!Knocked || Juggle >= 3)) || (St == St.Attack && In(Move.Invuln, F));
 
-        public double[] GetPose()
+        public double[] GetPose() => PoseAt(F);
+        /// <summary>The pose this state has at a given frame, which can fall between frames.</summary>
+        public double[] PoseAt(double f)
         {
             switch (St)
             {
                 case St.Attack:
                 {
                     var m = Move;
-                    var rest = m.Air || (m.Hop != null && F >= m.Startup) ? Pose.Jump : m.Low ? Pose.Crouch : Pose.Idle;
-                    if (F < m.Startup)
+                    var rest = m.Air || (m.Hop != null && f >= m.Startup) ? Pose.Jump : m.Low ? Pose.Crouch : Pose.Idle;
+                    if (f < m.Startup)
                     {
-                        double t = (double)F / m.Startup;
+                        double t = f / m.Startup;
                         if (t < 0.55) return Pose.Mix(rest, m.Windup, t / 0.55);
                         t = (t - 0.55) / 0.45;
                         return Pose.Mix(m.Windup, m.Strike, t * t);
                     }
-                    if (F < m.Startup + m.Active) return m.Strike;
-                    double u = (F - m.Startup - m.Active + 1) / (double)(m.Recovery + 1);
+                    if (f < m.Startup + m.Active) return m.Strike;
+                    double u = (f - m.Startup - m.Active + 1) / (m.Recovery + 1);
                     return Pose.Mix(m.Strike, rest, u < 0.25 ? 0 : (u - 0.25) / 0.75);
                 }
                 case St.Crouch: return Pose.Crouch;
                 case St.PreJump: return Pose.Mix(Pose.Idle, Pose.Crouch, 0.6);
-                case St.Land: return Pose.Mix(Pose.Crouch, Pose.Idle, Dur > 4 ? Math.Max(0, (double)F / Dur - 0.2) : 0.4);
+                case St.Land: return Pose.Mix(Pose.Crouch, Pose.Idle, Dur > 4 ? Math.Max(0, f / Dur - 0.2) : 0.4);
                 case St.Jump: return Pose.Jump;
                 case St.Dash: return Pose.Dash;
                 case St.BackDash: return Pose.BackDash;
@@ -130,9 +132,9 @@ namespace SquareUp
                 case St.Hit: return Pose.Mix(Low ? Pose.HitLow : Pose.Hit, Low ? Pose.Crouch : Pose.Idle, Stun < 6 ? 1 - Stun / 6.0 : 0);
                 case St.Air: case St.Thrown: return Pose.Air;
                 case St.Down: return Pose.Down;
-                case St.Wake: return F < 9 ? Pose.Mix(Pose.Down, Pose.Crouch, F / 9.0) : Pose.Mix(Pose.Crouch, Pose.Idle, (F - 9) / 9.0);
-                case St.Throwing: return F < 20 ? Pose.Grab : F < 32 ? Pose.Toss : Pose.Mix(Pose.Toss, Pose.Idle, (F - 32) / 10.0);
-                case St.Win: return Pose.Mix(Pose.Idle, Pose.Win, Math.Min(1, F / 12.0));
+                case St.Wake: return f < 9 ? Pose.Mix(Pose.Down, Pose.Crouch, f / 9.0) : Pose.Mix(Pose.Crouch, Pose.Idle, (f - 9) / 9.0);
+                case St.Throwing: return f < 20 ? Pose.Grab : f < 32 ? Pose.Toss : Pose.Mix(Pose.Toss, Pose.Idle, (f - 32) / 10.0);
+                case St.Win: return Pose.Mix(Pose.Idle, Pose.Win, Math.Min(1, f / 12.0));
                 default: return Pose.Idle;
             }
         }

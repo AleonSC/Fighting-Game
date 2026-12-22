@@ -31,7 +31,7 @@ No server or port forwarding. If a call isn't answered, allow the game (or the U
 
 - `Scripts/Core`: the fight itself, plain C# at a fixed 60 fps. `Moves.cs` holds every pose and move, `Sim.cs` the rules, `Cpu.cs` the opponent.
 - `Scripts/Core/Net`: online play. `Rollback.cs` keeps both sides in step from inputs alone, `NetGame.cs` is the connection, `Tailnet.cs` finds devices. If you change the rules in `Sim.cs`, bump the number in `HashRules` in `Moves.cs` so old versions refuse to connect.
-- `Scripts/Game`: drawing, input, sound and menus. Rebind keys in `Controls.cs`.
+- `Scripts/Game`: drawing (`View.cs`), animation smoothing (`Motion.cs`), input, sound and menus. Rebind keys in `Controls.cs`.
 - `Tests`: run them from Window > General > Test Runner, EditMode.
 
-Hitboxes are computed from the pose on screen, so editing a move in `Moves.cs` changes how it looks and how it hits together.
+Hitboxes are computed from the pose on screen, so editing a move in `Moves.cs` changes how it looks and how it hits together. Movement between poses is smoothed for display only; strikes are drawn exactly, and the hitbox view shows the exact pose.
