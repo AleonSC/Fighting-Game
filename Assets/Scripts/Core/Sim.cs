@@ -3,10 +3,10 @@ using System.Collections.Generic;
 
 namespace SquareUp
 {
-    public enum St { Idle, WalkF, WalkB, Crouch, PreJump, Jump, Dash, BackDash, AirDash, Weave, Attack, Hit, Block, Parry, Air, Down, Wake, Land, Throwing, Thrown, Win }
+    public enum St { Idle, WalkF, WalkB, Crouch, PreJump, Jump, Dash, BackDash, AirDash, Weave, Attack, Hit, Block, Parry, Air, Down, Wake, Land, Throwing, Thrown, Win, Flip, Rise, Clash, Teleport, Sprint }
     public enum Part { None, Startup, Active, Recovery }
     public enum Phase { Intro, Fight, Over, Match }
-    public enum Ev { Swing, Hit, Block, Parry, Armor, Shoot, Stomp, Clash, Tech, Grab, Jump, AirJump, Dash, Land, Thud, Go, Ko, Match }
+    public enum Ev { Swing, Hit, Block, Parry, Armor, Shoot, Stomp, Clash, Tech, Grab, Jump, AirJump, Dash, Land, Thud, Go, Ko, Match, Recover, Vanish, Appear }
 
     public struct Event { public Ev Type; public double X, Y; public int Pow, Dir; public bool Counter; }
 
@@ -40,11 +40,11 @@ namespace SquareUp
     public class SimState
     {
         internal Fighter A, B; internal Projectile[] Shots;
-        internal int Won0, Won1, Round, Tick, Stop, Time, PhaseT, Last, Winner; internal Phase Phase; internal string Reason; internal bool Ready0, Ready1;
+        internal int Won0, Won1, Round, Tick, Stop, Time, PhaseT, Last, Winner; internal Phase Phase; internal string Reason; internal bool Ready0, Ready1; internal int ClashCount;
         public int Hash()
         {
             var h = new Hash();
-            foreach (var v in new[] { Won0, Won1, Round, Tick, Stop, Time, PhaseT, Last, (int)Phase, Shots.Length }) h.Add(v);
+            foreach (var v in new[] { Won0, Won1, Round, Tick, Stop, Time, PhaseT, Last, (int)Phase, Shots.Length, ClashCount }) h.Add(v);
             A.AddTo(h); B.AddTo(h);
             foreach (var s in Shots) { h.Add(s.Owner); h.Add(s.X); h.Add(s.Y); h.Add(s.Life); }
             return h.Value;
@@ -69,10 +69,18 @@ namespace SquareUp
         internal int WeaveReq, WeaveT; internal bool UpUsed; // UpUsed: this press of up was a weave, so it can't also jump
         internal int ParryT, ParryDir, ParryWait; // frames left in the window, the way it faces, frames until another can open
 
-        public bool Airborne => Y > 0 || St == St.Jump || St == St.AirDash || St == St.Air;
+        public int Meter;                      // counters, in frames: Sim.Stock buys one teleport
+        public int Counters => Meter / Sim.Stock;
+        internal int TeleT, TeleWait, Daze;    // teleport window, frames until another try, frames an attacker is left standing
+        internal int RunDir;                   // still holding the second tap of a double tap this way
+        internal int Pick, Duel; // the strength chosen in a clash, and the one now being swung
+        public bool Dueling => Duel > 0;
+
+        public bool Airborne => Y > 0 || St == St.Jump || St == St.Flip || St == St.AirDash || St == St.Air;
         public bool Free => St == St.Idle || St == St.WalkF || St == St.WalkB || St == St.Crouch || St == St.Parry;
         /// <summary>Able to block or parry.</summary>
         public bool Guarding => !Airborne && (Free || (St == St.Land && Dur <= 4));
+        public bool TeleportReady => TeleT > 0 && Counters > 0 && (Guarding || St == St.Jump || St == St.Sprint);
         public bool Parrying => ParryT > 0 && Guarding;
         public double HalfWidth => 24 * Char.Scale;
         internal int Toward => Face > 0 ? Pad.R : Pad.L;
@@ -82,13 +90,13 @@ namespace SquareUp
         internal void AddTo(Hash h)
         {
             h.Add(X); h.Add(Y); h.Add(Vx); h.Add(Vy); h.Add(Push);
-            foreach (var v in new[] { Face, F, Contact, ContactF, Stun, Dur, Hp, Juggle, Combo, LandRec, ThrowSafe, (int)St, Held, BufBtn, BufT, DashReq, TapT, ParryT, ParryDir, ParryWait, WeaveReq, WeaveT }) h.Add(v);
+            foreach (var v in new[] { Face, F, Contact, ContactF, Stun, Dur, Hp, Juggle, Combo, LandRec, ThrowSafe, (int)St, Held, BufBtn, BufT, DashReq, TapT, ParryT, ParryDir, ParryWait, WeaveReq, WeaveT, Pick, Duel, Meter, TeleT, TeleWait, Daze, RunDir }) h.Add(v);
             h.Add(Low); h.Add(Knocked); h.Add(AirUsed); h.Add(CanAirJump); h.Add(CanAirDash); h.Add(UpUsed);
         }
         // Snapping to a fine grid each frame keeps different processors in step online.
         internal void Snap() { X = Sim.Grid(X); Y = Sim.Grid(Y); Vx = Sim.Grid(Vx); Vy = Sim.Grid(Vy); }
 
-        internal void Set(St s) { St = s; F = 0; if (s != St.Attack) Move = null; }
+        internal void Set(St s) { St = s; F = 0; Duel = 0; if (s != St.Attack) Move = null; }
 
         public Part Part => St != St.Attack ? Part.None : F < Move.Startup ? Part.Startup : F < Move.Startup + Move.Active ? Part.Active : Part.Recovery;
 
@@ -100,7 +108,7 @@ namespace SquareUp
         /// <summary>A duck (Low) goes under everything but lows and throws. A hop clears only those two.</summary>
         public bool Evades(Guard g) => Weaving && Low != (g == Guard.Low || g == Guard.Throw);
         public bool Invulnerable =>
-            St == St.Down || St == St.Wake || St == St.Thrown || St == St.Throwing || St == St.Win ||
+            St == St.Down || St == St.Wake || St == St.Thrown || St == St.Throwing || St == St.Win || St == St.Flip || St == St.Rise || St == St.Clash || St == St.Teleport || Duel > 0 ||
             Dodging || (St == St.Air && (!Knocked || Juggle >= 3)) || (St == St.Attack && In(Move.Invuln, F));
 
         public double[] GetPose() => PoseAt(F);
@@ -116,8 +124,9 @@ namespace SquareUp
                     if (f < m.Startup)
                     {
                         double t = f / m.Startup;
-                        if (t < 0.55) return Pose.Mix(rest, m.Windup, t / 0.55);
-                        t = (t - 0.55) / 0.45;
+                        // wind up early, hold it so it can be read, then snap
+                        if (t < 0.4) { t /= 0.4; return Pose.Mix(rest, m.Windup, t * (2 - t)); }
+                        t = Math.Max(0, (t - 0.65) / 0.35);
                         return Pose.Mix(m.Windup, m.Strike, t * t);
                     }
                     if (f < m.Startup + m.Active) return m.Strike;
@@ -145,6 +154,11 @@ namespace SquareUp
                 case St.Down: return Pose.Down;
                 case St.Wake: return f < 9 ? Pose.Mix(Pose.Down, Pose.Crouch, f / 9.0) : Pose.Mix(Pose.Crouch, Pose.Idle, (f - 9) / 9.0);
                 case St.Throwing: return f < 20 ? Pose.Grab : f < 32 ? Pose.Toss : Pose.Mix(Pose.Toss, Pose.Idle, (f - 32) / 10.0);
+                case St.Teleport: return Pose.Idle;
+                case St.Sprint: return Vx * Face >= 0 ? Pose.Run : Pose.RunBack;
+                case St.Flip: return Pose.Mix(Pose.Ball, Pose.Jump, Math.Max(0, f / Sim.FlipTotal * 2 - 1));
+                case St.Rise: return f < 6 ? Pose.Mix(Pose.Down, Pose.Ball, f / 6) : f < 12 ? Pose.Ball : Pose.Mix(Pose.Ball, Pose.Idle, Math.Min(1, (f - 12) / (Sim.RiseTotal - 12)));
+                case St.Clash: return Move == null ? Pose.Idle : Pose.Mix(Move.Strike, Pose.Idle, Math.Min(1, f / 8.0));
                 case St.Win: return Pose.Mix(Pose.Idle, Pose.Win, Math.Min(1, f / 12.0));
                 default: return Pose.Idle;
             }
@@ -198,6 +212,11 @@ namespace SquareUp
         public const int DashDodge = 9, BackDodge = 7, AirDodge = 8; // invulnerable frames
         const int DashTotal = 16, BackTotal = 22, AirTotal = 14;
         public const int WeaveDodge = 14, WeaveTotal = 20, WeaveAttack = 8; // can attack after frame 8, which ends the dodge
+        public const int FlipFrom = 18, FlipTotal = 12;   // frames falling before you can recover, length of the flip
+        public const int RiseWindow = 10, RiseTotal = 18; // frames on the floor in which a press gets you straight up
+        public const int ClashLeeway = 3, ClashMin = 6, ClashTotal = 16, ClashSwing = 4;
+        public const int Stock = 720, MaxCounters = 3, MeterHit = 100, MeterBlock = 100; // one counter every 12 s, sooner for hitting and blocking
+        public const int TeleWindow = 8, TeleLock = 30, TeleTotal = 12, TeleAppear = 8;
         public const int ParryWindow = 6, ParryLock = 20; // a tap parries for 6 frames, and mashing won't open another for 20
         const double JumpSpeed = 15, AirJumpSpeed = 11;
 
@@ -208,6 +227,7 @@ namespace SquareUp
         public readonly List<Event> Events = new List<Event>();
         public readonly int[] Won = new int[2];
         public int Round, Tick, Stop, Time, PhaseT, Last = -1, Winner = -1;
+        public int ClashCount; // how long the current clash has gone on
         public Phase Phase;
         public string Reason = "";
         public readonly bool[] Ready = new bool[2]; // wants a rematch
@@ -234,7 +254,7 @@ namespace SquareUp
         public SimState Save()
         {
             var s = new SimState { A = P[0].Copy(), B = P[1].Copy(), Shots = new Projectile[Shots.Count], Won0 = Won[0], Won1 = Won[1], Round = Round, Tick = Tick, Stop = Stop, Time = Time,
-                PhaseT = PhaseT, Last = Last, Winner = Winner, Phase = Phase, Reason = Reason, Ready0 = Ready[0], Ready1 = Ready[1] };
+                PhaseT = PhaseT, Last = Last, Winner = Winner, Phase = Phase, Reason = Reason, Ready0 = Ready[0], Ready1 = Ready[1], ClashCount = ClashCount };
             for (int i = 0; i < s.Shots.Length; i++) s.Shots[i] = Shots[i].Copy();
             return s;
         }
@@ -242,7 +262,7 @@ namespace SquareUp
         {
             P[0] = s.A.Copy(); P[1] = s.B.Copy(); Shots.Clear(); foreach (var o in s.Shots) Shots.Add(o.Copy());
             Won[0] = s.Won0; Won[1] = s.Won1; Round = s.Round; Tick = s.Tick; Stop = s.Stop; Time = s.Time; PhaseT = s.PhaseT; Last = s.Last; Winner = s.Winner;
-            Phase = s.Phase; Reason = s.Reason; Ready[0] = s.Ready0; Ready[1] = s.Ready1;
+            Phase = s.Phase; Reason = s.Reason; ClashCount = s.ClashCount; Ready[0] = s.Ready0; Ready[1] = s.Ready1;
         }
 
         /* ---------- one frame ---------- */
@@ -260,7 +280,9 @@ namespace SquareUp
                 return;
             }
 
+            if (Phase == Phase.Fight) foreach (var p in P) Charge(p, 1);
             Update(P[0], P[1]); Update(P[1], P[0]);
+            if (P[0].St == St.Clash && P[1].St == St.Clash) ClashPicks();
             Physics(P[0], P[1]); Physics(P[1], P[0]);
             Separate(P[0], P[1]);
             foreach (var s in Shots) { s.X += s.Vx; s.Life--; if (Math.Abs(s.X) > Wall + 40) s.Life = 0; }
@@ -317,19 +339,24 @@ namespace SquareUp
             if (p.TapT > 0) p.TapT--;
             if (p.DashReq != 0 && !frozen && p.DashT-- <= 0) p.DashReq = 0;
             if ((i & ~p.PrevHeld & Pad.Dash) != 0) { p.DashReq = d != 0 ? d : p.Away; p.DashT = BufferFrames; } // no direction: dodge away
+            if (d != p.RunDir) p.RunDir = 0;
             // weave: down or up with the button held, in either order
             if ((i & Pad.U) == 0) p.UpUsed = false;
             if (p.WeaveReq != 0 && !frozen && p.WeaveT-- <= 0) p.WeaveReq = 0;
             int lean = (i & Pad.Weave) != 0 ? i & 12 : 0;
             if (lean != 0 && lean != ((p.PrevHeld & Pad.Weave) != 0 ? p.PrevHeld & 12 : 0)) { p.WeaveReq = lean; p.WeaveT = BufferFrames; }
             if (lean == Pad.U) p.UpUsed = true;
+            // a tap of weave on its own opens the teleport window. It only costs a counter if it saves you.
+            if (!frozen) { if (p.TeleT > 0) p.TeleT--; if (p.TeleWait > 0) p.TeleWait--; }
+            if ((i & ~p.PrevHeld & Pad.Weave) != 0 && lean == 0 && p.TeleWait == 0) { p.TeleT = TeleWindow; p.TeleWait = TeleLock; }
+            if (lean != 0) p.TeleT = 0;
             // a fresh tap toward the opponent opens the parry window
             if (!frozen) { if (p.ParryT > 0) p.ParryT--; if (p.ParryWait > 0) p.ParryWait--; }
             if (d == p.Toward && d != (p.PrevHeld & 3) && (i & Pad.D) == 0 && p.ParryWait == 0) { p.ParryT = ParryWindow; p.ParryDir = d; p.ParryWait = ParryLock; }
             // double tap inside 12 frames
             if (d != 0 && (i & Pad.D) == 0 && d != (p.PrevHeld & 3))
             {
-                if (p.TapDir == d && p.TapT > 0) { p.DashReq = d; p.DashT = 4; p.TapT = 0; p.TapDir = 0; }
+                if (p.TapDir == d && p.TapT > 0) { p.DashReq = p.RunDir = d; p.DashT = 4; p.TapT = 0; p.TapDir = 0; }
                 else { p.TapDir = d; p.TapT = 12; }
             }
         }
@@ -391,6 +418,25 @@ namespace SquareUp
             if (p.St != next) p.Set(next);
         }
 
+        static void Charge(Fighter p, int n) => p.Meter = Math.Min(Stock * MaxCounters, p.Meter + n);
+
+        // Gone before the hit lands, back behind whoever threw it, who is left finishing the move.
+        void Teleport(Fighter p, Fighter o, bool melee)
+        {
+            p.Meter -= Stock; p.TeleT = 0; p.TeleWait = 0;
+            Emit(Ev.Vanish, p.X, p.Y, 1, false, p.Index);
+            p.Set(St.Teleport); p.Low = false; p.Vx = p.Vy = p.Push = 0; p.BufT = 0; p.DashReq = p.WeaveReq = 0;
+            if (melee) { o.Contact = Parried; o.Daze = TeleTotal; }
+        }
+        void Reappear(Fighter p, Fighter o)
+        {
+            int side = o.X > p.X || (o.X == p.X && p.Face > 0) ? 1 : -1; double lim = Wall - p.HalfWidth, gap = p.HalfWidth + o.HalfWidth + 8;
+            p.X = o.X + side * gap; p.Y = 0;
+            if (Math.Abs(p.X) > lim) { p.X = side * lim; o.X = p.X - side * gap; } // no room by the wall: make some
+            p.PrevX = p.X; p.Face = -side;
+            Emit(Ev.Appear, p.X, 0, 1, false, p.Index);
+        }
+
         void StartWeave(Fighter p)
         {
             p.Set(St.Weave); p.F = 1; p.Low = p.WeaveReq == Pad.D; p.WeaveReq = 0; p.Vx = 0;
@@ -403,6 +449,7 @@ namespace SquareUp
         {
             p.F++;
             if (p.ThrowSafe > 0) p.ThrowSafe--;
+            if (p.Daze > 0) { p.Daze--; p.F--; p.Vx = 0; return; }
             switch (p.St)
             {
                 case St.Idle: case St.WalkF: case St.WalkB: case St.Crouch: Neutral(p, o); break;
@@ -432,9 +479,10 @@ namespace SquareUp
                 case St.Attack: UpdateAttack(p, o); break;
                 case St.Dash:
                     if (p.F > DashDodge && UseBuffer(p)) break; // no attacking while invulnerable
-                    if (p.F > DashTotal) ToNeutral(p, o);
+                    if (p.F > DashTotal) { if (p.RunDir != 0) p.Set(St.Sprint); else ToNeutral(p, o); }
                     break;
                 case St.BackDash:
+                    if (p.F > 14 && p.RunDir != 0) { p.Set(St.Sprint); break; }
                     if (p.F > 14) p.Vx = 0;
                     if (p.F > BackTotal) ToNeutral(p, o);
                     break;
@@ -444,7 +492,43 @@ namespace SquareUp
                     if (p.St == St.Block) p.Low = (p.Held & Pad.D) != 0;
                     if (p.Stun > 0) p.Stun--; else { p.ThrowSafe = 5; ToNeutral(p, o); }
                     break;
-                case St.Down: p.Vx = 0; if (p.F > 28 && p.Hp > 0) p.Set(St.Wake); break;
+                case St.Clash:
+                    if (o.St != St.Clash || Phase != Phase.Fight) { ToNeutral(p, o); break; }
+                    if (p.BufT > 0) { if (p.Pick == 0 && p.BufBtn != Pad.Throw) p.Pick = p.BufBtn == Pad.Light ? 1 : p.BufBtn == Pad.Heavy ? 2 : 3; p.BufT = 0; } // the first press counts
+                    p.Vx = -p.Face * (150 * (p.Char.Scale + o.Char.Scale) / 2 - Math.Abs(o.X - p.X)) * 0.1; // settle at arm's length
+                    break;
+                case St.Air:
+                    if (p.F > FlipFrom && p.BufT > 0 && p.Hp > 0 && p.Y > 15 && Phase == Phase.Fight)
+                    {
+                        int d = p.Held & 3; p.BufT = 0; p.Set(St.Flip); p.F = 1; p.Knocked = false; p.Juggle = 0;
+                        p.Vy = 8; p.Vx = d == Pad.R ? p.Char.Jump : d == Pad.L ? -p.Char.Jump : 0;
+                        p.AirUsed = false; p.LandRec = 0; p.CanAirJump = p.CanAirDash = true;
+                        Emit(Ev.Recover, p.X, p.Y + 80);
+                    }
+                    break;
+                case St.Sprint: // until you let go. No blocking on the run
+                    if (o.X != p.X) p.Face = o.X > p.X ? 1 : -1;
+                    if (UseBuffer(p)) break;
+                    if (p.RunDir == 0 || p.DashReq != 0 || p.WeaveReq != 0 || (p.Held & (Pad.U | Pad.D)) != 0 || Phase != Phase.Fight) { ToNeutral(p, o); break; }
+                    p.Vx = p.RunDir == p.Toward ? p.Face * p.Char.Sprint : -p.Face * p.Char.SprintBack;
+                    break;
+                case St.Teleport:
+                    if (p.F == TeleAppear) Reappear(p, o);
+                    if (p.F > TeleTotal) { p.ThrowSafe = 5; ToNeutral(p, o); }
+                    break;
+                case St.Flip: if (p.F > FlipTotal) { p.Set(St.Jump); if (o.X != p.X) p.Face = o.X > p.X ? 1 : -1; } break;
+                case St.Rise:
+                    if (p.F > 13) p.Vx = 0;
+                    if (p.F > RiseTotal) { p.ThrowSafe = 5; ToNeutral(p, o); }
+                    break;
+                case St.Down:
+                    p.Vx = 0;
+                    if (p.F <= RiseWindow && p.BufT > 0 && p.Hp > 0 && Phase == Phase.Fight) // straight up, or a roll with a direction held
+                    {
+                        int d = p.Held & 3; p.BufT = 0; p.Set(St.Rise); p.F = 1; p.Vx = d == Pad.R ? 8 : d == Pad.L ? -8 : 0;
+                        Emit(Ev.Recover, p.X, 50); break;
+                    }
+                    if (p.F > 28 && p.Hp > 0) p.Set(St.Wake); break;
                 case St.Wake: if (p.F > 18) { p.ThrowSafe = 5; ToNeutral(p, o); } break;
                 case St.Throwing: if (p.F > 42) ToNeutral(p, o); break;
                 case St.Thrown:
@@ -452,7 +536,7 @@ namespace SquareUp
                     else if (p.F == 24)
                     {
                         Hurt(p, p.ThrownBy.Damage);
-                        p.Set(St.Air); p.Knocked = true; p.Juggle = 9; p.Vx = o.Face * 5; p.Vy = 7;
+                        p.Set(St.Air); p.BufT = 0; p.Knocked = true; p.Juggle = 9; p.Vx = o.Face * 5; p.Vy = 7;
                         Emit(Ev.Hit, p.X, 90, 3); Stop = 8;
                     }
                     else { p.Y = p.F < 20 ? Math.Min(40, p.F * 2) : 40; p.X = o.X + o.Face * 56; }
@@ -517,7 +601,7 @@ namespace SquareUp
         void Physics(Fighter p, Fighter o)
         {
             p.PrevX = p.X;
-            if (p.St == St.Thrown) { Clamp(p); return; }
+            if (p.St == St.Thrown || p.St == St.Teleport || p.Daze > 0) { Clamp(p); return; }
             p.X += p.Vx;
             if (p.Push != 0)
             {
@@ -549,7 +633,7 @@ namespace SquareUp
 
         static void Separate(Fighter a, Fighter b)
         {
-            bool Ghost(Fighter p) => p.St == St.Thrown || p.St == St.Throwing || p.St == St.Down;
+            bool Ghost(Fighter p) => p.St == St.Thrown || p.St == St.Throwing || p.St == St.Down || p.St == St.Teleport;
             if (!Ghost(a) && !Ghost(b))
             {
                 Box A = a.GetBoxes().Push, B = b.GetBoxes().Push;
@@ -599,15 +683,17 @@ namespace SquareUp
         {
             Fighter a = c.A, d = c.D; Move m = c.M;
             int pow = m.Special ? 3 : m.Heavy ? 2 : 1;
-            Stop = Math.Max(Stop, pow == 3 ? 12 : pow == 2 ? 10 : 7);
             void Touch(int kind) { if (c.Melee) { a.Contact = kind; a.ContactF = a.F; } }
+            if (d.TeleportReady) { Teleport(d, a, c.Melee); return; }
+            d.Daze = 0;
+            Stop = Math.Max(Stop, pow == 3 ? 12 : pow == 2 ? 10 : 7);
 
             if (d.Parrying && d.ParryDir == (c.Dir > 0 ? Pad.L : Pad.R))
             {
                 // no damage or pushback. The attacker has to finish the move and can't cancel it; the defender can act now.
                 Stop = Math.Max(Stop, 12); Touch(Parried);
                 d.Set(St.Parry); d.Low = false; d.Vx = d.Push = 0; d.Face = -c.Dir;
-                d.ParryT = 1; d.ParryWait = 0; // covers anything else landing this frame; the next hit needs a new tap
+                d.ParryT = 1; d.ParryWait = 0; Charge(d, MeterBlock); // covers anything else landing this frame; the next hit needs a new tap
                 Emit(Ev.Parry, c.X, c.Y, 2, false, c.Dir); return;
             }
             if (d.Armored)
@@ -618,12 +704,12 @@ namespace SquareUp
             d.Push = c.Dir * m.Push; d.PushMelee = c.Melee;
             if (Blocks(d, m.Guard, c.Dir))
             {
-                Touch(1);
+                Touch(1); Charge(d, MeterBlock);
                 if (m.Special) d.Hp = Math.Max(1, d.Hp - Round0(m.Damage * 0.1)); // chip never kills
                 d.Low = (d.Held & Pad.D) != 0; d.Set(St.Block); d.Stun = m.BlockStun; d.Vx = 0; d.Face = -c.Dir;
                 Emit(Ev.Block, c.X, c.Y, pow); return;
             }
-            Touch(2);
+            Touch(2); Charge(a, MeterHit);
             bool counter = d.St == St.Attack && d.Part != Part.Recovery, wasAir = d.Airborne;
             bool low = d.St == St.Crouch || ((d.St == St.Hit || d.St == St.Attack) && d.Low);
             if (d.St != St.Hit && d.St != St.Air) { d.Combo = 0; d.ComboDamage = 0; }
@@ -651,10 +737,53 @@ namespace SquareUp
             return false;
         }
 
+        /* ---------- clashes ---------- */
+        // Two equal moves landing together, or within a few frames, cancel out.
+        static bool Clashes(Fighter a, Fighter d) =>
+            a.Move.Rank > 0 && d.St == St.Attack && d.Move.Rank == a.Move.Rank && d.Contact == 0 && !a.Airborne && !d.Airborne
+            && d.F >= d.Move.Startup - ClashLeeway && d.F < d.Move.Startup + d.Move.Active;
+
+        void StartClash(int count)
+        {
+            ClashCount = count;
+            int pow = P[0].Move.Rank;
+            foreach (var p in P) { var m = p.Move; p.Set(St.Clash); p.Move = m; p.Pick = 0; p.BufT = 0; p.DashReq = p.WeaveReq = 0; p.Vx = p.Push = 0; p.Low = false; p.Combo = 0; p.ComboDamage = 0; }
+            Emit(Ev.Clash, (P[0].X + P[1].X) / 2, 122, Math.Min(3, pow + (count > 2 ? 1 : 0)));
+            Stop = Math.Max(Stop, 8);
+        }
+
+        // Both pressed: swing again and settle it on impact. One pressed: they attack and the other is free to defend.
+        void ClashPicks()
+        {
+            Fighter a = P[0], b = P[1];
+            bool both = a.Pick > 0 && b.Pick > 0;
+            if (a.F < ClashMin || (!both && a.F < ClashTotal)) return;
+            int pa = a.Pick, pb = b.Pick; a.Pick = b.Pick = 0;
+            a.Set(St.Idle); b.Set(St.Idle);
+            foreach (var p in P)
+            {
+                int rank = p == a ? pa : pb; if (rank == 0) continue;
+                Start(p, rank == 1 ? "5L" : rank == 2 ? "5H" : Melee(p.Char));
+                if (both) { p.Duel = rank; p.F = p.Move.Startup - ClashSwing; } // so both land on the same frame
+            }
+        }
+        static string Melee(Character c) { var m = c.Moves["5S"]; return m.Shot == null ? "5S" : "6S"; }
+
+        void Settle()
+        {
+            Fighter a = P[0], b = P[1];
+            if (a.F < a.Move.Startup) return;
+            if (a.Duel == b.Duel) { StartClash(ClashCount + 1); return; }
+            Fighter w = a.Duel > b.Duel ? a : b, l = w == a ? b : a;
+            w.Duel = l.Duel = 0; l.Contact = Parried;
+            Strike(new Contact { A = w, D = l, M = w.Move, Dir = l.X == w.X ? w.Face : l.X > w.X ? 1 : -1, X = (a.X + b.X) / 2, Y = 122, Melee = true });
+        }
+
         readonly List<Contact> todo = new List<Contact>();
 
         void Contacts()
         {
+            if (P[0].Dueling && P[1].Dueling) { Settle(); return; }
             var B = new[] { P[0].GetBoxes(), P[1].GetBoxes() };
             todo.Clear(); // collect first, apply after: simultaneous hits trade
             for (int i = 0; i < 2; i++)
@@ -670,6 +799,7 @@ namespace SquareUp
                 var c = new Contact { A = P[s.Owner], D = P[1 - s.Owner], M = s.Move, Dir = Math.Sign(s.Vx) };
                 if (Meet(s.Box, B[1 - s.Owner].Hurt, ref c)) { s.Life = 0; todo.Add(c); }
             }
+            foreach (var c in todo) if (c.Melee && Clashes(c.A, c.D)) { StartClash(1); return; }
             if (todo.Count > 0) { foreach (var c in todo) Strike(c); return; } // strikes beat throws
 
             bool g0 = Grabs(0, B), g1 = Grabs(1, B);
@@ -677,6 +807,7 @@ namespace SquareUp
             else if (g0 || g1)
             {
                 Fighter a = P[g0 ? 0 : 1], d = P[g0 ? 1 : 0];
+                if (d.TeleportReady) { Teleport(d, a, true); return; }
                 d.ThrownBy = a.Move; a.Set(St.Throwing); d.Set(St.Thrown);
                 d.Face = -a.Face; d.Combo = 0; d.ComboDamage = 0; d.Vx = d.Push = a.Vx = a.Push = 0;
                 Emit(Ev.Grab, d.X, 120);

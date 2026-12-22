@@ -80,7 +80,94 @@ namespace SquareUp
             s = Arena("brick", "dot", 60); s.Step(Pad.Special, Pad.Light); Assert.Greater(Until(s, x => Did(x, Ev.Armor)), 0); Assert.Greater(Until(s, x => Did(x, Ev.Hit)), 0);
         }
 
-        [Test] public void SimultaneousJabsTrade() { var s = Arena("dot", "dot", 60); Run(s, 4, Pad.Light, Pad.Light); Assert.Less(s.P[0].Hp, 1000); Assert.AreEqual(s.P[0].Hp, s.P[1].Hp); }
+        /* clashes */
+        static Sim Clash(int a = Pad.Light, int b = Pad.Light, int late = 0)
+        {
+            var s = Arena("dot", "vee", 70); for (int i = 0; i < 30 && s.P[0].St != St.Clash; i++) s.Step(i == 0 ? a : 0, i == late ? b : 0);
+            return s;
+        }
+        [TestCase(Pad.Light, 0, true)] [TestCase(Pad.Light, 3, true)] [TestCase(Pad.Light, 4, false)] [TestCase(Pad.Heavy, 0, true)] [TestCase(Pad.Heavy, 3, true)]
+        public void EqualMovesClash(int key, int late, bool clash)
+        {
+            var s = Clash(key, key, late); Assert.AreEqual(clash, s.P[0].St == St.Clash);
+            if (clash) { Run(s, 60); Assert.AreEqual(1000, s.P[0].Hp); Assert.AreEqual(950, s.P[1].Hp); Assert.IsTrue(s.P[0].Free && s.P[1].Free); }
+        }
+        [Test] public void EqualPressesKeepTheClashGoing([Values(Pad.Light, Pad.Heavy, Pad.Special)] int key)
+        {
+            var s = Clash(); for (int n = 2; n <= 8; n++) { Run(s, 3); s.Step(key, key); Assert.Greater(Until(s, z => z.ClashCount == n, 0, 0, 40), 0, "clash " + n); }
+            Assert.AreEqual(1000, s.P[0].Hp); Assert.AreEqual(950, s.P[1].Hp);
+        }
+        [TestCase(Pad.Heavy, Pad.Light, 0)] [TestCase(Pad.Special, Pad.Heavy, 0)] [TestCase(Pad.Light, Pad.Special, 1)] [TestCase(Pad.Light, Pad.Heavy, 1)]
+        public void StrongerPressWinsTheClash(int a, int b, int winner)
+        {
+            foreach (var x in Ids) foreach (var y in Ids)
+            {
+                var s = Arena(x, y, 70); s.Step(Pad.Light, Pad.Light); Until(s, z => z.P[0].St == St.Clash, 0, 0, 20); Run(s, 3); s.Step(a, b); Until(s, z => Did(z, Ev.Hit), 0, 0, 40);
+                Assert.Less(s.P[1 - winner].Hp, s.Chars[1 - winner].Hp); Assert.AreEqual(s.Chars[winner].Hp, s.P[winner].Hp);
+            }
+        }
+        [Test] public void WaitingOutAClashLetsYouBlock()
+        {
+            var s = Clash(); Run(s, 3); s.Step(Pad.Special, 0); Assert.Greater(Until(s, z => Did(z, Ev.Block), 0, Pad.R, 60), 0);
+        }
+
+        /* recovery */
+        static Sim Floored(Action<Sim> also = null) { var s = Arena("dot", "dot", 60); s.Step(Keys["2H"], 0); Until(s, z => z.P[1].St == St.Down); return s; }
+        [TestCase(0, true)] [TestCase(9, true)] [TestCase(10, false)] [TestCase(20, false)]
+        public void GettingUpFast(int wait, bool fast)
+        {
+            foreach (int b in new[] { Pad.Light, Pad.Heavy, Pad.Special, Pad.Throw }) { var s = Floored(); Run(s, wait); s.Step(0, b); Assert.AreEqual(fast, s.P[1].St == St.Rise); }
+            int up = Until(Floored(), z => z.P[1].Free, 0, 0); var q = Floored(); q.Step(0, Pad.Light); Assert.Less(Until(q, z => z.P[1].Free), up - 15);
+        }
+        [Test] public void RollingWhileGettingUp() { var s = Floored(); double x = s.P[1].X; s.Step(0, Pad.Light | Pad.R); Until(s, z => z.P[1].Free); Assert.Greater(s.P[1].X, x + 60); }
+        [Test] public void FlippingOutOfTheAir()
+        {
+            var s = Arena("dot", "dot", 60); Until(s, z => z.P[1].St == St.Air, Keys["4H"]); Run(s, 12); s.Step(0, Pad.Heavy); Assert.AreEqual(St.Air, s.P[1].St, "too soon");
+            Until(s, z => z.P[1].F >= Sim.FlipFrom + 1); s.Step(0, 0); s.Step(0, Pad.Heavy); Assert.AreEqual(St.Flip, s.P[1].St); Assert.IsTrue(s.P[1].Invulnerable); Until(s, z => z.P[1].Free); Assert.Less(s.P[1].Hp, 1000);
+        }
+
+        [Test] public void DoubleTapAndHoldSprints([Values(Pad.L, Pad.R)] int dir)
+        {
+            var s = Arena("dot", "dot", dir == Pad.R ? 800 : 400); Run(s, 2, dir); Run(s, 2); Run(s, 30, dir); Assert.AreEqual(St.Sprint, s.P[0].St); double x = s.P[0].X; Run(s, 10, dir);
+            Assert.AreEqual(dir == Pad.R ? 70 : -10 * s.P[0].Char.SprintBack, s.P[0].X - x, 0.1); s.Step(0, 0); Assert.IsTrue(s.P[0].Free, "stops on release");
+            s = Arena("dot", "dot", 400); Run(s, 2, dir); Run(s, 2); Run(s, 2, dir); Run(s, 25); Assert.IsTrue(s.P[0].Free, "a tap only dashes");
+            s = Arena("dot", "dot", 400); Run(s, 40, dir | Pad.Dash); Assert.AreNotEqual(St.Sprint, s.P[0].St, "the dash button only dashes");
+        }
+        [Test] public void SprintIntoAttackButNoBlock()
+        {
+            var s = Arena("dot", "dot", 400); Run(s, 2, Pad.R); Run(s, 2); Run(s, 20, Pad.R); s.Step(Pad.R | Pad.Heavy, 0); Assert.AreEqual("6H", s.P[0].Move.Id);
+            s = Arena("dot", "dot", 100); Run(s, 2, 0, Pad.R); Run(s, 2); Run(s, 18, 0, Pad.R); Assert.AreEqual(St.Sprint, s.P[1].St); s.P[0].X = s.P[1].X - 60; Until(s, z => Did(z, Ev.Hit) || Did(z, Ev.Block), Pad.Light, Pad.R, 10); Assert.IsTrue(Did(s, Ev.Hit));
+        }
+
+        /* counters */
+        [Test] public void CountersBuildUpToThree()
+        {
+            var s = Arena("dot", "dot", 400); Run(s, 719); Assert.AreEqual(0, s.P[0].Counters); Run(s, 1); Assert.AreEqual(1, s.P[0].Counters); Run(s, 5000); Assert.AreEqual(3, s.P[0].Counters);
+            s = Arena("dot", "dot", 60); Until(s, z => Did(z, Ev.Hit), Pad.Light); Assert.Greater(s.P[0].Meter, s.P[1].Meter + 90); 
+            s = Arena("dot", "dot", 60); Until(s, z => Did(z, Ev.Block), Pad.Light, Pad.R); Assert.Greater(s.P[1].Meter, s.P[0].Meter + 90);
+        }
+        static Sim Tele(string id, int early, int stock, double gap = 60, double shift = 0)
+        {
+            var s = Arena("dot", "dot", gap); foreach (var p in s.P) p.X += shift; s.P[1].Meter = stock * Sim.Stock; int hit = s.Chars[0].Moves[id].Startup, start = Math.Max(0, early - hit) + 1, tap = start + hit - 1 - early;
+            for (int i = 1; i <= start + hit - 1; i++) s.Step(i == start ? Keys[id] : 0, i == tap ? Pad.Weave : 0);
+            return s;
+        }
+        [Test] public void TeleportWindowIsEightFrames()
+        {
+            for (int early = 0; early < 13; early++) { var s = Tele("5H", early, 2); Assert.AreEqual(early < 8, s.P[1].St == St.Teleport, "early by " + early); Assert.AreEqual(early < 8 ? 1 : 2, s.P[1].Counters); }
+            Assert.AreEqual(St.Hit, Tele("5H", 2, 0).P[1].St, "needs a counter");
+        }
+        [Test] public void TeleportEndsBehindAndPunishes([Values("5L", "2L", "5H", "T")] string id, [Values(0, 580, -580)] double shift)
+        {
+            var s = Tele(id, 2, 1, 60, shift); Assert.AreEqual(St.Teleport, s.P[1].St); Until(s, z => z.P[1].Free); Assert.AreEqual(1000, s.P[1].Hp);
+            Assert.Less(s.P[1].X, s.P[0].X); Assert.AreEqual(1, s.P[1].Face); Assert.IsFalse(s.P[0].Free); Assert.LessOrEqual(Math.Abs(s.P[1].X), Sim.Wall); Assert.LessOrEqual(Math.Abs(s.P[0].X), Sim.Wall);
+            Assert.Greater(Until(s, z => Did(z, Ev.Hit), 0, id == "2L" ? Pad.D | Pad.Light : Pad.Light, 10), 0); Assert.Less(s.P[0].Hp, 1000);
+        }
+        [Test] public void TeleportPastAProjectile()
+        {
+            var s = Arena("dot", "dot", 300); s.P[1].Meter = Sim.Stock; s.Step(Pad.Special, 0); Until(s, z => z.Shots.Count > 0 && z.P[1].X - z.Shots[0].X < 60); Until(s, z => z.P[1].St == St.Teleport, 0, Pad.Weave, 8);
+            Until(s, z => z.P[1].Free); Assert.Less(s.P[1].X, s.P[0].X); Assert.AreEqual(1000, s.P[1].Hp);
+        }
 
         [Test] public void BufferAndDash()
         {

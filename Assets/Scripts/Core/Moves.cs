@@ -30,6 +30,9 @@ namespace SquareUp
             DuckBack = { -8,38, -14,66, -22,82, 14,84, 4,72, 26,0, -28,0 },
             DuckFront = { 4,36, 24,60, 42,74, 58,80, 34,66, 28,0, -28,0 },
             Hop     = { 0,122, 8,166, 18,196, 42,172, -20,166, 26,76, -12,70 },
+            Run     = { 10,76, 28,114, 42,144, 46,106, -4,98, 30,0, -30,0 },
+            RunBack = { -8,78, -14,122, -10,154, 26,126, 14,108, 28,0, -30,0 },
+            Ball    = { 0,48, 12,76, 24,94, 34,58, 26,54, 22,30, 4,26 },
             Parry   = { 8,78, 14,124, 20,158, 62,150, -10,106, 34,0, -28,0 },
             Hit     = { -4,80, -16,122, -26,150, 10,108, -34,100, 22,0, -26,0 },
             HitLow  = { -8,42, -10,80, -18,106, 16,70, -34,66, 26,0, -28,0 },
@@ -77,6 +80,8 @@ namespace SquareUp
         public Shot Shot;
         public double[] Windup, Strike;
         public int Total => Startup + Active - 1 + Recovery;
+        /// <summary>What wins a clash: light, then heavy, then special. 0 can't clash.</summary>
+        public int Rank => Shot != null || Grab > 0 || Air ? 0 : Special ? 3 : Heavy ? 2 : 1;
         public Move Copy() => (Move)MemberwiseClone();
     }
 
@@ -86,6 +91,8 @@ namespace SquareUp
         public Shape Shape;
         public int Hp, Slow;                // Slow adds startup to every normal
         public double Scale, Walk, Back, Jump, Dash, Power;
+        public double Sprint => Walk * 2;
+        public double SprintBack => Back * 1.9;
         public Dictionary<string, Move> Moves = new Dictionary<string, Move>();
         public List<string> Order = new List<string>();
     }
@@ -95,17 +102,17 @@ namespace SquareUp
         static Move[] Normals() => new[]
         {
             new Move { Id = "5L", Name = "Jab", Input = "L", Startup = 4, Active = 3, Recovery = 7, Damage = 30, OnHit = 5, OnBlock = 2, Push = 6, Cancel = "HS",
-                Windup = new double[] { 0,80, 0,126, 6,160, 18,128, 26,112, 24,0, -24,0 }, Strike = new double[] { 2,79, 12,126, 20,158, 82,136, 22,114, 26,0, -26,0 } },
+                Windup = new double[] { -4,80, -8,125, -4,158, -4,122, 32,120, 24,0, -26,0 }, Strike = new double[] { 2,79, 12,126, 20,158, 82,136, 22,114, 26,0, -26,0 } },
             new Move { Id = "2L", Name = "Low kick", Input = "Down L", Low = true, Startup = 5, Active = 3, Recovery = 9, Damage = 25, OnHit = 3, OnBlock = 0, Push = 6, Guard = Guard.Low, Limb = Pose.FootF, Cancel = "HS",
-                Windup = new double[] { -6,44, 0,84, 8,114, 36,88, 24,74, 14,8, -26,0 }, Strike = new double[] { -6,42, -4,82, 2,112, 34,86, 16,72, 78,8, -26,0 } },
-            new Move { Id = "5H", Name = "Roundhouse", Input = "H", Startup = 9, Active = 4, Recovery = 17, Damage = 80, OnHit = 4, OnBlock = -5, Push = 10, Limb = Pose.FootF, Cancel = "S", Heavy = true,
-                Windup = new double[] { -4,80, -4,126, 2,160, 34,130, 20,114, 24,58, -20,0 }, Strike = new double[] { 14,84, -6,124, -14,154, 20,134, -26,104, 104,108, -4,0 } },
+                Windup = new double[] { -10,44, -8,84, -2,114, 34,90, 20,74, 0,22, -28,0 }, Strike = new double[] { -6,42, -4,82, 2,112, 34,86, 16,72, 78,8, -26,0 } },
+            new Move { Id = "5H", Name = "Roundhouse", Input = "H", Startup = 11, Active = 4, Recovery = 17, Damage = 80, OnHit = 4, OnBlock = -5, Push = 10, Limb = Pose.FootF, Cancel = "S", Heavy = true,
+                Windup = new double[] { -8,80, -18,124, -20,157, 26,140, -34,112, 30,74, -20,0 }, Strike = new double[] { 14,84, -6,124, -14,154, 20,134, -26,104, 104,108, -4,0 } },
             new Move { Id = "6H", Name = "Hammer", Input = "Toward H", Startup = 20, Active = 3, Recovery = 18, Damage = 70, OnHit = 3, OnBlock = -6, Push = 8, Guard = Guard.High, Heavy = true,
                 Windup = new double[] { -6,82, -8,130, -4,162, -8,196, 18,120, 20,0, -26,0 }, Strike = new double[] { 14,68, 34,104, 46,130, 86,82, 10,92, 40,0, -28,0 } },
-            new Move { Id = "4H", Name = "Uppercut", Input = "Away H", Startup = 8, Active = 4, Recovery = 24, Damage = 70, OnHit = 0, OnBlock = -14, Push = 3, Cancel = "S", Heavy = true, Launch = 13, Deep = 84,
-                Windup = new double[] { -2,60, 4,102, 12,132, 26,66, 20,98, 26,0, -24,0 }, Strike = new double[] { 8,86, 14,132, 10,164, 46,196, -14,112, 26,0, -18,0 } },
-            new Move { Id = "2H", Name = "Sweep", Input = "Down H", Low = true, Startup = 10, Active = 4, Recovery = 22, Damage = 75, OnHit = 0, OnBlock = -12, Push = 6, Guard = Guard.Low, Limb = Pose.FootF, Heavy = true, Knockdown = true,
-                Windup = new double[] { -10,44, 0,82, 8,110, 34,70, -20,60, -10,10, -30,0 }, Strike = new double[] { 14,34, -10,66, -18,94, 14,72, -36,30, 112,8, -20,0 } },
+            new Move { Id = "4H", Name = "Uppercut", Input = "Away H", Startup = 10, Active = 4, Recovery = 24, Damage = 70, OnHit = 0, OnBlock = -14, Push = 3, Cancel = "S", Heavy = true, Launch = 13, Deep = 84,
+                Windup = new double[] { -6,50, 6,90, 18,118, -12,40, 30,96, 28,0, -26,0 }, Strike = new double[] { 8,86, 14,132, 10,164, 58,190, -14,112, 26,0, -18,0 } },
+            new Move { Id = "2H", Name = "Sweep", Input = "Down H", Low = true, Startup = 13, Active = 4, Recovery = 22, Damage = 75, OnHit = 0, OnBlock = -12, Push = 6, Guard = Guard.Low, Limb = Pose.FootF, Heavy = true, Knockdown = true,
+                Windup = new double[] { -14,46, -4,82, 0,112, 36,60, -38,78, -30,28, -24,0 }, Strike = new double[] { 14,34, -10,66, -18,94, 14,72, -36,30, 112,8, -20,0 } },
             new Move { Id = "jL", Name = "Air knee", Input = "Jump L", Air = true, Startup = 5, Active = 8, Recovery = 10, Damage = 35, HitStun = 14, BlockStun = 10, Push = 5, Guard = Guard.High, Limb = Pose.FootF,
                 Windup = new double[] { 0,88, 4,130, 10,162, 34,140, -18,118, 24,60, -14,30 }, Strike = new double[] { 4,86, 0,130, 6,162, 26,144, -24,116, 50,60, -16,24 } },
             new Move { Id = "jH", Name = "Air kick", Input = "Jump H", Air = true, Startup = 8, Active = 6, Recovery = 14, Damage = 70, HitStun = 20, BlockStun = 15, Push = 8, Guard = Guard.High, Limb = Pose.FootF, Heavy = true,
@@ -118,7 +125,7 @@ namespace SquareUp
         public static readonly int RulesHash = HashRules();
         static int HashRules()
         {
-            var h = new Hash(); h.Add(3); // bump this when the rules in Sim change
+            var h = new Hash(); h.Add(4); // bump this when the rules in Sim change
             foreach (var c in All)
             {
                 h.Add(c.Hp); h.Add(c.Scale); h.Add(c.Walk); h.Add(c.Back); h.Add(c.Jump); h.Add(c.Dash);
@@ -147,8 +154,8 @@ namespace SquareUp
         static Character[] Build()
         {
             var dot = new Character { Id = "dot", Name = "Dot", Shape = Shape.Circle, Style = "Keeps you out", Hp = 1000, Scale = 1, Walk = 3.5, Back = 2.75, Jump = 4.5, Dash = 11, Power = 1 };
-            var vee = new Character { Id = "vee", Name = "Vee", Shape = Shape.Triangle, Style = "Fast, stays close", Hp = 950, Scale = 0.92, Walk = 4.5, Back = 3.5, Jump = 5.5, Dash = 13.5, Power = 0.95 };
-            var brick = new Character { Id = "brick", Name = "Brick", Shape = Shape.Square, Style = "Slow, grabs hard", Hp = 1000, Scale = 1.14, Walk = 2.75, Back = 2.25, Jump = 4, Dash = 9.5, Power = 1.05, Slow = 1 };
+            var vee = new Character { Id = "vee", Name = "Vee", Shape = Shape.Triangle, Style = "Fast, stays close", Hp = 950, Scale = 0.92, Walk = 4.5, Back = 3.5, Jump = 5.5, Dash = 13.5, Power = 1.08 };
+            var brick = new Character { Id = "brick", Name = "Brick", Shape = Shape.Square, Style = "Slow, grabs hard", Hp = 1000, Scale = 1.14, Walk = 2.75, Back = 2.25, Jump = 4, Dash = 9.5, Power = 1, Slow = 1 };
 
             Finish(dot,
                 new Move { Id = "5S", Name = "Pulse", Input = "S", Startup = 14, Active = 1, Recovery = 30, Damage = 60, HitStun = 26, BlockStun = 21, Push = 9, Shot = new Shot { X = 78, Y = 112, V = 6, R = 17, Life = 200 },

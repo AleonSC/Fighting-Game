@@ -24,6 +24,8 @@ namespace SquareUp
             }
             Add("block", 0.07f, d => { Tone(d, 420, 260, 0.14f, 1); Hiss(d, 2600, 0.25f); });
             Add("parry", 0.3f, d => { Tone(d, 1320, 1240, 0.3f, 0); Tone(d, 1980, 1900, 0.18f, 0); Hiss(d, 3000, 0.2f); });
+            Add("vanish", 0.16f, d => { Tone(d, 2400, 500, 0.24f, 0); Hiss(d, 4200, 0.4f); });
+            Add("appear", 0.14f, d => { Tone(d, 600, 2200, 0.2f, 0); Hiss(d, 3200, 0.3f); });
             Add("armor", 0.16f, d => Tone(d, 240, 110, 0.22f, 1));
             Add("shoot", 0.16f, d => Tone(d, 300, 820, 0.22f, 0));
             Add("thud", 0.2f, d => Tone(d, 110, 38, 0.6f, 0));
@@ -69,9 +71,11 @@ namespace SquareUp
             {
                 case Ev.Swing: n = "swing" + e.Pow; break;
                 case Ev.Hit: n = "hit" + e.Pow; break;
-                case Ev.Dash: case Ev.AirJump: n = "swing1"; break;
+                case Ev.Dash: case Ev.AirJump: case Ev.Recover: n = "swing1"; break;
                 case Ev.Block: n = "block"; break;
                 case Ev.Parry: n = "parry"; break;
+                case Ev.Vanish: n = "vanish"; break;
+                case Ev.Appear: n = "appear"; break;
                 case Ev.Armor: n = "armor"; break;
                 case Ev.Shoot: n = "shoot"; break;
                 case Ev.Stomp: case Ev.Thud: n = "thud"; break;

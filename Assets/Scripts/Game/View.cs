@@ -8,7 +8,8 @@ namespace SquareUp
         static Color32 Hex(int v) => new Color32((byte)(v >> 16), (byte)(v >> 8), (byte)v, 255);
         public static readonly Color32 Dark = Hex(0x2b0d2e), Plum = Hex(0x4a1a4f), PlumLit = Hex(0x642a6a), Board = Hex(0x592260), Sun = Hex(0xffc21a), SunPale = Hex(0xffe48a), Paper = Hex(0xfff8e0), White = Hex(0xffffff),
             HillFar = Hex(0xffae14), HillNear = Hex(0xff9414), Fence = Hex(0xe8740c), Lab = Hex(0x1c0a20), Grid = Hex(0x40204a), Alarm = Hex(0xff3b1f),
-            HitBox = Hex(0xff2f2f), HurtBox = Hex(0x3fe08f), ThrowBox = Hex(0xc65cff), PushBox = Hex(0xffd54a), ArmorBox = Hex(0xff9d2e), ParryBox = Hex(0x4cc9ff), WeaveBox = Hex(0xff8ad8);
+            HitBox = Hex(0xff2f2f), HurtBox = Hex(0x3fe08f), ThrowBox = Hex(0xc65cff), PushBox = Hex(0xffd54a), ArmorBox = Hex(0xff9d2e), ParryBox = Hex(0x4cc9ff), WeaveBox = Hex(0xff8ad8),
+            CueLow = Hex(0x3be88f), CueHigh = Hex(0xff6a1f), CueThrow = Hex(0xb65cff);
         public static readonly Color32[] Main = { Hex(0x1746e0), Hex(0xcf1150) }, Deep = { Hex(0x0c2c9c), Hex(0x8a0a3a) }, Light = { Hex(0x5f8bff), Hex(0xff5c8f) };
         public static Color32 Fade(Color32 c, float a) { c.a = (byte)(a * 255); return c; }
     }
@@ -32,7 +33,7 @@ namespace SquareUp
         class Snap
         {
             public readonly double[][] Pose = new double[2][];
-            public readonly float[] X = new float[2], Y = new float[2], Turn = new float[2], Wind = new float[2], Lift = new float[2];
+            public readonly float[] X = new float[2], Y = new float[2], Turn = new float[2], Wind = new float[2], Lift = new float[2], Spin = new float[2];
             public readonly float?[] Shot = new float?[2];
             public float Cam, Zoom = 1, Shake;
         }
@@ -55,14 +56,15 @@ namespace SquareUp
             {
                 switch (e.Type)
                 {
-                    case Ev.Hit: case Ev.Block: case Ev.Parry: case Ev.Armor: case Ev.Clash: case Ev.Tech: case Ev.Shoot: case Ev.AirJump:
-                        fx.Add(new Fx { E = e, Life = e.Type == Ev.Hit ? 13 : e.Type == Ev.Parry ? 18 : 10, Turn = Random.value * 6 }); break;
+                    case Ev.Hit: case Ev.Block: case Ev.Parry: case Ev.Armor: case Ev.Clash: case Ev.Tech: case Ev.Recover: case Ev.Vanish: case Ev.Appear: case Ev.Shoot: case Ev.AirJump:
+                        fx.Add(new Fx { E = e, Life = e.Type == Ev.Hit ? 13 : e.Type == Ev.Parry || e.Type == Ev.Clash || e.Type == Ev.Vanish || e.Type == Ev.Appear ? 18 : 10, Turn = Random.value * 6 }); break;
                     case Ev.Thud: case Ev.Land: case Ev.Stomp: case Ev.Jump: case Ev.Dash:
                         if (e.Type == Ev.Dash && e.Y > 0) break;
                         fx.Add(new Fx { E = e, Life = 14, Dust = true }); break;
                 }
                 if (e.Type == Ev.Parry) flash[(e.Dir > 0) == (s.P[0].X < s.P[1].X) ? 1 : 0] = 4;
                 if (e.Type == Ev.Hit) { now.Shake = e.Pow * 2.4f; if (e.Dir != 0) flash[(e.Dir > 0) == (s.P[0].X < s.P[1].X) ? 1 : 0] = 4; }
+                if (e.Type == Ev.Clash) now.Shake = 1 + e.Pow * 2;
                 if (e.Type == Ev.Thud) now.Shake = 4;
             }
             fx.RemoveAll(f => ++f.Age >= f.Life);
@@ -74,8 +76,9 @@ namespace SquareUp
                 float k = (float)p.Char.Scale; var m = body[i];
                 m.Tick(p, clock, s.Stop > 0, corrected);
                 var q = m.Pose;
-                now.Pose[i] = q; now.X[i] = m.X; now.Y[i] = m.Y; now.Turn[i] = m.Turn; now.Wind[i] = m.Wind; now.Lift[i] = m.Lift;
-                if (was.Pose[i] == null || Mathf.Abs(was.X[i] - m.X) > 120) { was.Pose[i] = q; was.X[i] = m.X; was.Y[i] = m.Y; was.Turn[i] = m.Turn; was.Wind[i] = m.Wind; was.Lift[i] = m.Lift; }
+                now.Pose[i] = q; now.X[i] = m.X; now.Y[i] = m.Y; now.Turn[i] = m.Turn; now.Wind[i] = m.Wind; now.Lift[i] = m.Lift; now.Spin[i] = m.Spin;
+                if (Mathf.Abs(was.Spin[i] - m.Spin) > 3) was.Spin[i] = m.Spin; // a finished turn is no turn
+                if (was.Pose[i] == null || m.Jumped) { was.Pose[i] = q; was.X[i] = m.X; was.Y[i] = m.Y; was.Turn[i] = m.Turn; was.Wind[i] = m.Wind; was.Lift[i] = m.Lift; }
 
                 if ((p.Dodging || p.Weaving) && p.F % 2 == 1 && s.Stop == 0) ghosts.Add(new Ghost { Q = q, X = m.X, Y = m.Y, Turn = m.Turn, Side = i, Shape = p.Char.Shape, K = k });
 
@@ -135,7 +138,7 @@ namespace SquareUp
             int front = B.St != St.Attack && B.St != St.Throwing || A.St == St.Attack || A.St == St.Throwing ? 0 : 1; // attacker in front
             for (int j = 0; j < 2; j++)
             {
-                var p = s.P[j];
+                var p = s.P[j]; if (!lab && Solid(p) == 0) continue;
                 g.Ellipse(X(px[j]), Floor + 9, Mathf.Max(16, 44 * (float)p.Char.Scale - py[j] * 0.1f), 6, Ink.Fade(Ink.Lab, 0.4f));
             }
             if (!lab) foreach (var h in ghosts) // afterimages while a dash can't be hit
@@ -147,12 +150,16 @@ namespace SquareUp
             for (int j = 0; j < 2; j++)
             {
                 int i = j == 0 ? 1 - front : front; var p = s.P[i]; var t = trail[i];
-                if (!lab) Swoosh(g, t, blend, X, Y);
+                if (!lab) Swoosh(g, t, blend, X, Y, p.St == St.Attack ? Cue(p.Move.Guard) : Ink.White);
+                float solid = lab ? 1 : Solid(p); if (solid == 0) continue;
+                g.Alpha = solid;
                 float buzz = s.Stop > 0 && (p.St == St.Hit || p.St == St.Air) ? (s.Stop % 2 == 0 ? -3 : 3) : 0;
-                bool white = (flash[i] > 0 && !lab) || (p.Armored && clock % 6 < 3), sore = p.St == St.Hit || p.St == St.Air || p.St == St.Down || p.St == St.Thrown;
+                bool white = (flash[i] > 0 && !lab) || solid < 1 || (p.Armored && clock % 6 < 3), sore = p.St == St.Hit || p.St == St.Air || p.St == St.Down || p.St == St.Thrown;
                 if (lab || now.Pose[i] == null) Body(g, p.GetPose(), p.Char.Shape, i, X(p.X) + buzz, Y(p.Y), p.Face, (float)p.Char.Scale, time + i * 70, (float)System.Math.Abs(p.Vx), 0, white, sore);
                 else Body(g, Pose.Mix(was.Pose[i], now.Pose[i], blend), p.Char.Shape, i, X(px[i]) + buzz, Y(py[i]), Mid(was.Turn[i], now.Turn[i]), (float)p.Char.Scale, time + i * 70,
-                    Mid(was.Wind[i], now.Wind[i]), Mid(was.Lift[i], now.Lift[i]), white, sore);
+                    Mid(was.Wind[i], now.Wind[i]), Mid(was.Lift[i], now.Lift[i]), white, sore, Mid(was.Spin[i], now.Spin[i]));
+                g.Alpha = 1;
+                Telegraph(g, p, lab || now.Pose[i] == null ? p.GetPose() : Pose.Mix(was.Pose[i], now.Pose[i], blend), X(px[i]), Y(py[i]), lab ? p.Face : Mid(was.Turn[i], now.Turn[i]), blend);
             }
             foreach (var o in s.Shots) { float to = (float)o.X, from = was.Shot[o.Owner] ?? to; Shot(g, o, X(Mathf.Abs(to - from) < 40 ? Mid(from, to) : to), Y(o.Y)); }
             foreach (var f in fx) Effect(g, f, (f.Age - 1 + blend) / f.Life, X(f.E.X), Y(f.E.Y), lab);
@@ -160,9 +167,40 @@ namespace SquareUp
             g.Restore();
         }
 
+        /// <summary>How to defend: white either way, green crouching, orange standing, violet can't be blocked.</summary>
+        public static Color32 Cue(Guard g) => g == Guard.Low ? Ink.CueLow : g == Guard.High ? Ink.CueHigh : g == Guard.Throw ? Ink.CueThrow : Ink.White;
+
+        /// <summary>A glow on the fist or foot that is about to hit, with a ring that closes as it lands.</summary>
+        static void Telegraph(Shapes g, Fighter p, double[] q, float x, float y, float turn, float blend)
+        {
+            if (p.St != St.Attack || p.Part == Part.Recovery || p.Contact > 0) return;
+            var m = p.Move; float k = (float)p.Char.Scale, t = Mathf.Clamp01((p.F - 1 + blend) / m.Startup);
+            float tx = x + turn * (float)q[m.Limb] * k, ty = y - ((float)q[m.Limb + 1] + (m.Limb == Pose.FootF ? 4 : 0)) * k, r = (11 + 5 * t) * k;
+            var c = Cue(m.Guard);
+            g.Circle(tx, ty, r + 3, Ink.Dark); g.Circle(tx, ty, r, c); g.Circle(tx, ty, r * 0.45f, m.Guard == Guard.Mid ? Ink.PushBox : Ink.White);
+            if (t >= 1 || (!m.Heavy && !m.Special && m.Grab == 0)) return;
+            float ring = r + 4 + 34 * (1 - t);
+            g.Ring(tx, ty, ring, 7, Ink.Fade(Ink.Dark, 0.35f + 0.5f * t)); g.Ring(tx, ty, ring, 3.5f, Ink.Fade(c, 0.4f + 0.6f * t));
+        }
+
+        /// <summary>How visible a fighter is: a teleport blinks out, then back in.</summary>
+        static float Solid(Fighter p) => p.St != St.Teleport ? 1 : p.F < Sim.TeleAppear ? (p.F < 2 ? 0.6f : 0) : Mathf.Min(1, 0.4f + (p.F - Sim.TeleAppear) * 0.3f);
+
+        /// <summary>The body breaking up into streaks, or pulling back together.</summary>
+        static void Streaks(Shapes g, float x, float y, float u, int side, bool appear)
+        {
+            float v = appear ? 1 - u : u;
+            for (int n = 0; n < 11; n++)
+            {
+                float d = n % 2 == 0 ? 1 : -1, wide = (26 + n * 37 % 23) * (1 - u) + 4, at = x + d * (6 + 70 * v * v * (0.6f + n * 13 % 7 / 10f)), h = y - 10 - n * 16;
+                g.Rect(at - wide - 2, h - 4, wide * 2 + 4, 8 * (1 - u) + 2, Ink.Fade(Ink.Dark, 0.8f * (1 - u)));
+                g.Rect(at - wide, h - 2, wide * 2, 5 * (1 - u) + 1, Ink.Fade(n % 3 == 0 ? Ink.White : Ink.Light[side], 1 - u));
+            }
+        }
+
         readonly List<Vector2> curve = new List<Vector2>();
         /// <summary>The sweep behind a strike, rounded off between frames.</summary>
-        void Swoosh(Shapes g, List<Vector2> t, float blend, System.Func<double, float> X, System.Func<double, float> Y)
+        void Swoosh(Shapes g, List<Vector2> t, float blend, System.Func<double, float> X, System.Func<double, float> Y, Color32 color)
         {
             if (t.Count < 2) return;
             curve.Clear(); const int cuts = 5;
@@ -183,7 +221,7 @@ namespace SquareUp
                 }
                 if (n + 2 == t.Count) Add(b + (c - b) * end);
             }
-            g.Ribbon(curve, 8, 26, Ink.Fade(Ink.White, 0.85f));
+            g.Ribbon(curve, 12, 34, Ink.Fade(Ink.Dark, 0.3f)); g.Ribbon(curve, 8, 27, Ink.Fade(color, 0.9f));
         }
 
         static void Stage(Shapes g, float W, bool lab, System.Func<double, float> X)
@@ -242,6 +280,14 @@ namespace SquareUp
                 g.Burst(x, y, 8, size * 0.36f * (1 - u), size * (0.9f + u * 0.5f) * (1 - u * 0.6f), f.Turn, Ink.White);
                 g.Alpha = 1;
             }
+            else if (f.E.Type == Ev.Vanish || f.E.Type == Ev.Appear) Streaks(g, x, y, u, f.E.Dir, f.E.Type == Ev.Appear);
+            else if (f.E.Type == Ev.Clash)
+            {
+                g.Ring(x, y, size * (0.6f + 1.4f * Mathf.Sqrt(u)), 8 * (1 - u) + 1, Ink.Fade(Ink.White, 1 - u));
+                if (lab) return;
+                g.Burst(x, y, 6, size * 0.4f * (1 - u), size * 1.8f * (1 - u * 0.7f), f.Turn, Ink.Fade(Ink.Dark, 1 - u));
+                g.Burst(x, y, 6, size * 0.3f * (1 - u), size * 1.45f * (1 - u), f.Turn, Ink.White);
+            }
             else if (f.E.Type == Ev.Parry)
             {
                 g.Ring(x, y, 20 + 70 * Mathf.Sqrt(u), 9 * (1 - u) + 1, Ink.Fade(Ink.Main[0], 1 - u));
@@ -282,13 +328,14 @@ namespace SquareUp
             g.RoundRect(-10, -7, 25, 14, 7, c); g.Restore();
         }
 
-        public static void Body(Shapes g, double[] pose, Shape shape, int side, float x, float y, float turn, float k, float t, float wind, float lift, bool white, bool sore)
+        public static void Body(Shapes g, double[] pose, Shape shape, int side, float x, float y, float turn, float k, float t, float wind, float lift, bool white, bool sore, float spin = 0)
         {
             float Q(int i) => (float)pose[i];
             Color32 main = white ? Ink.White : Ink.Main[side], deep = white ? Ink.White : Ink.Deep[side], lite = white ? Ink.White : Ink.Light[side], pale = white ? Ink.White : Ink.Paper;
             float hx = Q(0), hy = Q(1), cx = Q(2), cy = Q(3), ex = Q(4), ey = Q(5);
             float w = shape == Shape.Square ? 19 : shape == Shape.Triangle ? 13 : 15;
             g.Save(); g.Translate(x, y); g.Scale((turn < 0 ? -1 : 1) * Mathf.Max(0.35f, Mathf.Abs(turn)) * k, -k); // narrows while turning round
+            if (spin != 0) { g.Translate(hx + 8, hy + 12); g.Rotate(spin); g.Translate(-hx - 8, -hy - 12); }
 
             Limb(g, cx - 4, cy, Q(8), Q(9), 37, 1, w, deep); g.Circle(Q(8), Q(9), 11, deep);
             Limb(g, hx - 4, hy, Q(12), Q(13), 45, -1, w + 2, deep); Foot(g, Q(12), Q(13), hx, hy, deep);

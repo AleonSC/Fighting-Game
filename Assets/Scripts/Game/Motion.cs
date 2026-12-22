@@ -15,6 +15,8 @@ namespace SquareUp
         public double[] Pose { get; private set; }  // what to draw
         public float X, Y;
         public float Turn;                          // 1 faces right, -1 left, between while turning round
+        public bool Jumped { get; private set; }     // moved without crossing the space between
+        public float Spin;                          // whole-body roll, in radians
         public float Wind, Lift;                    // smoothed speed, for the headband
 
         readonly double[] off = new double[14], vel = new double[14], start = new double[14], speed = new double[14];
@@ -28,7 +30,8 @@ namespace SquareUp
             switch (s)
             {
                 case St.Hit: case St.Block: case St.Parry: return 0.9;
-                case St.Weave: return 0.7;
+                case St.Weave: case St.Flip: case St.Rise: return 0.7;
+                case St.Clash: return 1.3;
                 case St.Down: return 0.5;
                 case St.Air: case St.Land: case St.Dash: case St.BackDash: case St.AirDash: case St.Thrown: case St.Throwing: return 0.55;
                 case St.Jump: case St.PreJump: return 0.45;
@@ -39,7 +42,8 @@ namespace SquareUp
 
         public void Tick(Fighter p, int clock, bool frozen, bool corrected)
         {
-            bool fresh = Pose == null || Math.Abs(p.X - X) > 120; // first frame, or a new round
+            bool fresh = Pose == null || (p.St == St.Teleport && st == St.Teleport && f < Sim.TeleAppear && p.F >= Sim.TeleAppear) || Math.Abs(p.X - X) > 120; // first frame, or a new round
+            Jumped = fresh;
             bool attack = p.St == St.Attack, changed = p.St != st || p.Move != move || p.F < f || p.Low != low
                 || (p.St == St.Throwing && f < 20 && p.F >= 20); // the grab turns into a toss
 
@@ -67,8 +71,12 @@ namespace SquareUp
                 if (p.St == St.Land) foreach (int i in new[] { 1, 3, 5, 7, 9 }) vel[i] -= 5; // sink into the landing
             }
 
+            // flips and rolls turn once, easing out
+            float turnBy = p.St == St.Flip ? Ease(p.F / (float)Sim.FlipTotal) : p.St == St.Rise && Rolling(p) ? Ease((p.F - 2) / 11f) : 0;
+            if (p.St == St.Rise && p.F <= 1) roll = Math.Sign(p.Vx) * p.Face; else if (p.St == St.Flip) roll = p.Vx * p.Face > 0 ? 1 : -1;
+            Spin = -roll * turnBy * Mathf.PI * 2;
             double w = Snap(p.St), e = Math.Exp(-w), left = attack ? Math.Max(0, 1 - (double)p.F / p.Move.Startup) : 0;
-            bool react = p.St == St.Hit || p.St == St.Block || p.St == St.Parry || p.St == St.Air; // recoil during the freeze too
+            bool react = p.St == St.Hit || p.St == St.Block || p.St == St.Parry || p.St == St.Air || p.St == St.Clash; // recoil during the freeze too
             var next = new double[14];
             for (int i = 0; i < 14; i++)
             {
@@ -85,6 +93,10 @@ namespace SquareUp
             Pose = next;
             st = p.St; move = p.Move; f = p.F; face = p.Face; low = p.Low;
         }
+
+        int roll;
+        bool Rolling(Fighter p) => p.F <= 1 ? p.Vx != 0 : roll != 0;
+        static float Ease(float t) { t = Mathf.Clamp01(t); return t * (2 - t); }
 
         /// <summary>The sim's pose, plus the life it doesn't need to know about.</summary>
         double[] Goal(Fighter p, int clock, bool changed)
@@ -105,6 +117,14 @@ namespace SquareUp
                 double dip = 1.5 * Math.Cos(stride * 2); // the body rises as the feet pass
                 for (int i = 1; i < 10; i += 2) q[i] -= dip;
                 q[6] -= 3 * c; q[8] += 3 * c;
+            }
+            else if (p.St == St.Sprint) // long, high strides with the arms pumping
+            {
+                stride = changed ? 0 : stride + p.Vx * p.Face / (25 * p.Char.Scale);
+                double c = Math.Cos(stride), n = Math.Sin(stride), up = 4 * Math.Abs(n);
+                q[10] = q[0] + 44 * c; q[11] = 30 * Math.Max(0, -n); q[12] = q[0] - 44 * c; q[13] = 30 * Math.Max(0, n);
+                for (int i = 1; i < 10; i += 2) q[i] += up;
+                q[6] -= 20 * c; q[7] += 8 * c; q[8] += 26 * c; q[9] -= 6 * c;
             }
             else if (p.St == St.Idle) View.Bob(q, clock / 11f + p.Index * 2, 1.8f);
             else if (p.St == St.Jump) // stretch, tuck at the top, reach for the floor

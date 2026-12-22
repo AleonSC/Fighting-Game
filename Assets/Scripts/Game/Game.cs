@@ -224,6 +224,7 @@ namespace SquareUp
             last[0] = a; last[1] = b;
             if (sim.P[0].St == St.Attack) { if (lastMove != sim.P[0].Move) advantage = null; lastMove = sim.P[0].Move; }
             for (int i = 0; i < 2; i++) if (sim.P[i].Free && sim.P[1 - i].Contact == 0) sim.P[i].Hp = sim.P[i].Char.Hp;
+            foreach (var p in sim.P) if (p.Free) p.Meter = Sim.Stock * Sim.MaxCounters; // always ready to practise with
         }
 
         /* ---------- drawing ---------- */
@@ -261,6 +262,12 @@ namespace SquareUp
                 void Seg(float f, float h, Color32 c) => g.Rect(i == 1 ? x0 : x0 + w * (1 - f), 16, w * f, h, c); // drains toward the centre
                 g.Rect(x0 - 4, 12, w + 8, 28, Ink.Dark);
                 Seg(1, 20, Ink.Plum); Seg(view.Lag[i], 20, Ink.White); Seg(hp, 20, Ink.Main[i]); Seg(hp, 5, Ink.Light[i]);
+                for (int n = 0; n < Sim.MaxCounters; n++) // counters
+                {
+                    float full = Mathf.Clamp01(p.Meter / (float)Sim.Stock - n), cx = i == 0 ? 16 + n * 48 : W - 58 - n * 48;
+                    g.Rect(cx - 2, 67, 46, 13, Ink.Dark); g.Rect(cx, 69, 42, 9, Ink.Plum);
+                    g.Rect(i == 0 ? cx : cx + 42 * (1 - full), 69, 42 * full, 9, full >= 1 ? Ink.ParryBox : Ink.Light[i]);
+                }
                 if (!sim.Endless) for (int r = 0; r < Sim.Wins; r++)
                 {
                     float x = i == 1 ? x0 + 8 + r * 20 : x0 + w - 8 - r * 20;
@@ -375,6 +382,12 @@ namespace SquareUp
                 for (int a = 0; a < 12; a++) Label(big, W / 2 + Mathf.Cos(a * Mathf.PI / 6) * 7, 205 + Mathf.Sin(a * Mathf.PI / 6) * 7, 82, Ink.Dark, 0, true);
                 Label(big, W / 2, 205, 82, Color.white, 0, true);
             }
+            if (card == Card.None && (sim.P[0].St == St.Clash || sim.P[0].Dueling))
+            {
+                string clash = sim.ClashCount > 1 ? "Clash x" + sim.ClashCount : "Clash";
+                for (int a = 0; a < 8; a++) Label(clash, W / 2 + Mathf.Cos(a * Mathf.PI / 4) * 4, 130 + Mathf.Sin(a * Mathf.PI / 4) * 4, 46, Ink.Dark, 0, true);
+                Label(clash, W / 2, 130, 46, Color.white, 0, true);
+            }
             if (net != null && card == Card.None) Label(net.Waiting ? $"Waiting for {friend}..." : $"{Mathf.RoundToInt((float)net.Ping * 1000)} ms", W - 16, 521, 15, Color.white, 1);
             if (showBoxes) for (int i = 0; i < Legend.Length; i++) Label(Legend[i], 31 + LegendX[i], View.Floor - 17, 14, LegendColor[i]);
             if (mode != Mode.Training) return;
@@ -445,7 +458,7 @@ namespace SquareUp
         void Panel()
         {
             Fill(0, 0, W, H, Ink.Fade(Ink.Dark, 0.8f));
-            float pw = card == Card.Moves ? 760 : 640, ph = card == Card.Moves ? 520 : card == Card.Pause ? 440 : 200, x = (W - pw) / 2, y = (H - ph) / 2;
+            float pw = card == Card.Moves ? 760 : 640, ph = card == Card.Moves ? 520 : card == Card.Pause ? 490 : 200, x = (W - pw) / 2, y = (H - ph) / 2;
             Fill(x, y, pw, ph, Ink.Paper, 10); x += 26;
             Color ink = Ink.Dark;
             if (card == Card.Moves) { MoveList(x, y, pw - 52); return; }
@@ -469,9 +482,12 @@ namespace SquareUp
                 ? new[] { "P1: WASD, F light, G heavy, H special, T throw, Left Shift dash, Q weave", "P2: arrows to move, then , light, . heavy, / special, ; throw", "P2: Right Shift dash, Right Ctrl weave. Numpad 1, 2, 3, 5, 0, 4 also work" }
                 : new[] { "WASD or arrows to move", "F light, G heavy, H special, T throw (or J, K, L, I)", "Space or Shift to dash, hold Q to weave", "Gamepad: X light, Y heavy, B special, A throw, RT dash, LT weave" };
             float ly = y + 84;
-            foreach (var s in lines) { Label(s, x, ly, 17, ink); ly += 25; }
-            ly += 12;
-            foreach (var s in new[] { "Hold away to block. Add down to block lows.", "Tap toward just before a hit lands to parry it, then hit back.", "Dash to dodge, on the ground or in the air. Its start can't be hit.", "Hold weave and press down to duck a hit, or up to hop over lows and throws.", "Press up again in the air to double jump.", "Press throw to escape a throw.", "Lights cancel into heavies, heavies into specials." }) { Label(s, x, ly, 17, ink); ly += 25; }
+            foreach (var s in lines) { Label(s, x, ly, 16, ink); ly += 23; }
+            ly += 10;
+            foreach (var s in new[] { "Hold away to block. Add down to block lows.", "Tap toward just before a hit lands to parry it.", "Dash to dodge, even in the air. Double tap and hold to sprint.",
+                "Hold weave, then press down to duck or up to hop over lows and throws.", "Tap weave just before a hit to teleport behind them. Costs a counter.",
+                "Press up in the air to double jump. Press throw to escape a throw.", "Knocked down or falling, press any attack fast to recover.", "Equal hits clash. Press again: the stronger hit wins.",
+                "Lights cancel into heavies, heavies into specials.", "Glows: white block either way, green crouch, orange stand, purple can't." }) { Label(s, x, ly, 16, ink); ly += 23; }
             if (mode == Mode.Online) { Label("The match keeps going while this is open.", x + 250, y + 42, 15, ink); Add("resume", "Resume", 100, Resume); Add("menu", "Leave match", 130, ToMenu); return; }
             Add("resume", "Resume", 100, Resume); Add("moves", "Moves", 90, () => { moveTab = pick[0]; card = Card.Moves; }); Add("restart", "Restart", 100, Begin); Add("menu", "Change fighters", 160, ToMenu);
         }

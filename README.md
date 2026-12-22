@@ -17,9 +17,15 @@ Against the CPU and in training you can also move with the arrows and attack wit
 - **Parry:** tap toward your opponent up to 6 frames before a hit lands. You take nothing and can act at once while they finish the move. It stops strikes and projectiles, not throws, only works on the ground, and mashing won't work: one try every 20 frames.
 - **Weave:** hold weave and press down to duck under highs, mids and projectiles, or up to hop over lows, ground waves and throws. The dodge lasts 14 of its 20 frames. You can attack out of it after frame 8, but that ends the dodge. Guess wrong and you get hit.
 - **Dash:** press dash with a direction (none = away), or double tap. The start can't be hit, so it doubles as a dodge. Works once per jump in mid-air.
+- **Sprint:** double tap forward or back and hold the second tap. You can attack or jump out of it, but not block.
 - **Double jump:** press up again in the air.
 - **Escape a throw:** press throw.
 - **Combo:** light, heavy, special, pressing each as the last one connects.
+
+- **Counters and teleport:** you build up to 3 counters over time, faster by hitting and blocking. Tap weave on its own up to 8 frames before a hit, throw or projectile lands to spend one and reappear behind your opponent. Mistimed taps cost nothing, but you can't try again for half a second.
+- **Recover:** knocked down, press any attack within 10 frames to get straight up, holding a direction to roll. Launched, press one after 18 frames in the air to flip out.
+- **Clash:** equal strikes landing within 3 frames of each other cancel out. Press again: special beats heavy, heavy beats light, equal clashes again. Press nothing and you can block instead.
+- **Reading attacks:** the fist or foot about to hit glows. White: block either way. Green: crouch. Orange: stand. Purple: can't be blocked.
 
 ## Play online with Tailscale
 

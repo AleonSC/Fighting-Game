@@ -50,6 +50,16 @@ namespace SquareUp
                 if (me.F == 5 && s.Stop == 0 && Yes(tech)) return Pad.Throw;
                 plan.Clear(); return 0;
             }
+            if ((me.St == St.Down && me.F == 4) || (me.St == St.Air && me.F == Sim.FlipFrom + 4)) // recover
+            {
+                plan.Clear(); if (!Yes(tech)) return 0;
+                return Pad.Light | (Yes(0.4) ? back : Yes(0.3) ? fwd : 0);
+            }
+            if (me.St == St.Clash)
+            {
+                plan.Clear(); if (me.F != 3 || s.Stop > 0) return 0;
+                double c = rnd(); return c < 0.4 ? Pad.Light : c < 0.7 ? Pad.Heavy : c < 0.85 ? Pad.Special : 0; // or wait, and block
+            }
             if (me.St == St.Attack && me.Contact > 0) // hit confirm, one decision per connecting move
             {
                 string key = me.Move.Id + me.ContactF + ":" + o.Combo;
@@ -82,6 +92,7 @@ namespace SquareUp
             bool swinging = mv != null && v.St == St.Attack;
             int hitIn = swinging ? mv.Startup - v.F - react : 0; // only slow moves leave time to react
             if (me.Free && hitIn > 1 && hitIn < 12 && mv.Grab == 0 && mv.Shot == null && gap < 210 && Yes(parry)) { Parry(fwd, hitIn); return Next(); }
+            if (me.Free && me.Counters > 0 && hitIn > 1 && hitIn < 12 && mv.Shot == null && gap < 180 && Yes(parry * 1.5)) { Hold(0, Math.Max(1, hitIn - 5)); Hold(Pad.Weave, 2); Hold(0, Sim.TeleTotal + 2); Tap(0, Pad.Heavy); return Next(); }
             if (me.Free && hitIn > 1 && hitIn < 12 && mv.Shot == null && gap < 210 && Yes(parry * 0.6)) { Weave(mv.Guard == Guard.Low || mv.Grab > 0 ? Pad.U : Pad.D, hitIn); return Next(); }
             if (me.Free && swinging && v.F < mv.Startup && gap < 210 && Yes(block * 0.12)) { Tap(back, Pad.Dash); return Next(); }
             if (me.St == St.Block || (swinging && v.F < mv.Startup + mv.Active && gap < 210))
@@ -103,7 +114,8 @@ namespace SquareUp
                 if (id == "dot" && r < 0.4) Tap(0, Pad.Special);
                 else if (r < 0.55) Hold(fwd, 18);
                 else if (r < 0.75) { Hold(fwd, 2); Hold(0, 1); Hold(fwd, 2); Hold(0, 14); }
-                else if (r < 0.85) Hold(fwd | Pad.U, 6);
+                else if (r < 0.8) { Hold(fwd, 2); Hold(0, 1); Hold(fwd, 32); }
+                else if (r < 0.87) Hold(fwd | Pad.U, 6);
                 else Hold(id == "dot" ? back : 0, 12);
             }
             else if (gap > near)
