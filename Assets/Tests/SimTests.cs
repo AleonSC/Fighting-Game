@@ -1,0 +1,116 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using NUnit.Framework;
+
+namespace SquareUp
+{
+    public class SimTests
+    {
+        static readonly Dictionary<string, int> Keys = new Dictionary<string, int>
+        {
+            { "5L", Pad.Light }, { "2L", Pad.D | Pad.Light }, { "5H", Pad.Heavy }, { "6H", Pad.R | Pad.Heavy }, { "4H", Pad.L | Pad.Heavy }, { "2H", Pad.D | Pad.Heavy },
+            { "5S", Pad.Special }, { "6S", Pad.R | Pad.Special }, { "2S", Pad.D | Pad.Special }, { "T", Pad.Throw },
+        };
+        static readonly string[] Ids = { "dot", "vee", "brick" };
+
+        static Sim Arena(string a, string b, double gap) { var s = new Sim(a, b, true); s.P[0].X = -gap / 2; s.P[1].X = gap / 2; return s; }
+        static void Run(Sim s, int n, int a = 0, int b = 0) { for (int i = 0; i < n; i++) s.Step(a, b); }
+        static bool Did(Sim s, Ev e) => s.Events.Any(x => x.Type == e);
+        static int Until(Sim s, Func<Sim, bool> f, int a = 0, int b = 0, int max = 400) { for (int i = 1; i <= max; i++) { s.Step(a, b); if (f(s)) return i; } return -1; }
+        static Func<double> Rnd(long r) => () => (r = r * 48271 % 2147483647) / 2147483647.0;
+
+        [Test] public void StrikesConnectOnTheirStartupFrame([Values("dot", "vee", "brick")] string c, [Values("5L", "2L", "5H", "6H", "4H", "2H")] string id) =>
+            Assert.AreEqual(Roster.Get(c).Moves[id].Startup, Until(Arena(c, "dot", 60), s => Did(s, Ev.Hit), Keys[id]));
+
+        [Test] public void MeasuredAdvantageMatchesMoveData([Values("dot", "vee", "brick")] string c, [Values] bool block)
+        {
+            foreach (var m in Roster.Get(c).Moves.Values)
+            {
+                if (!m.OnHit.HasValue || m.Go != null || !block && (m.Knockdown || m.Launch > 0)) continue;
+                var s = Arena(c, "dot", 60); int guard = block ? Pad.R | (m.Guard == Guard.Low ? Pad.D : 0) : 0, a = -1, d = -1; bool touched = false;
+                for (int i = 0; i < 200 && (a < 0 || d < 0); i++)
+                {
+                    s.Step(i == 0 ? Keys[m.Id] : 0, touched ? 0 : guard);
+                    if (Did(s, Ev.Hit) || Did(s, Ev.Block)) { Assert.IsTrue(Did(s, block ? Ev.Block : Ev.Hit), m.Name); touched = true; continue; }
+                    if (!touched) continue;
+                    if (a < 0 && s.P[0].Free) a = i;
+                    if (d < 0 && s.P[1].Free) d = i;
+                }
+                Assert.AreEqual(block ? m.OnBlock : m.OnHit, d - a, m.Name);
+            }
+        }
+
+        [Test] public void OnePixelDecidesHitOrWhiff([Values("5L", "5H", "2H")] string id)
+        {
+            bool Lands(int gap) => Until(Arena("dot", "dot", gap), s => Did(s, Ev.Hit), Keys[id], 0, 40) > 0;
+            int g = 60; while (Lands(g)) g++;
+            Assert.That(g, Is.InRange(100, 200)); Assert.IsTrue(Lands(g - 1)); Assert.IsFalse(Lands(g + 1));
+        }
+
+        [TestCase("2L", false, false)] [TestCase("2L", true, true)] [TestCase("6H", true, false)] [TestCase("6H", false, true)] [TestCase("5H", false, true)] [TestCase("5H", true, true)]
+        public void LowsAndOverheads(string id, bool crouching, bool blocked)
+        {
+            var s = Arena("dot", "dot", 60); Until(s, x => Did(x, Ev.Hit) || Did(x, Ev.Block), Keys[id], Pad.R | (crouching ? Pad.D : 0));
+            Assert.AreEqual(blocked, Did(s, Ev.Block));
+        }
+
+        [Test] public void JabHeavySpecialIsATrueCombo([Values("dot", "vee", "brick")] string c)
+        {
+            var s = Arena(c, "dot", 70); int stage = 0, best = 0;
+            for (int i = 0; i < 160; i++)
+            {
+                var p = s.P[0]; bool con = p.Contact == 2 && s.Stop > 0; int k = i == 0 ? Pad.Light : 0;
+                if (con && stage == 0) { k = Pad.Heavy; stage = 1; } else if (con && stage == 1 && p.Move.Id == "5H") { k = Pad.Special; stage = 2; }
+                s.Step(k, 0); best = Math.Max(best, s.P[1].Combo);
+            }
+            Assert.AreEqual(3, best);
+        }
+
+        [Test] public void ThrowsLandCanBeEscapedAndLoseToJumps()
+        {
+            var s = Arena("dot", "vee", 50); s.Step(Pad.Throw, 0); Run(s, 60); Assert.Less(s.P[1].Hp, 950);
+            s = Arena("dot", "vee", 50); s.Step(Pad.Throw, 0); Until(s, x => x.P[1].St == St.Thrown); Run(s, 2); s.Step(0, Pad.Throw); Run(s, 60); Assert.AreEqual(950, s.P[1].Hp);
+            s = Arena("dot", "vee", 50); s.Step(Pad.Throw, Pad.U); Run(s, 20); Assert.AreEqual(950, s.P[1].Hp);
+        }
+
+        [Test] public void InvulnerabilityAndArmour()
+        {
+            var s = Arena("dot", "dot", 60); s.Step(Keys["2S"], Pad.Light); Run(s, 12); Assert.AreEqual(1000, s.P[0].Hp); Assert.Less(s.P[1].Hp, 1000);
+            s = Arena("brick", "dot", 60); s.Step(Pad.Special, Pad.Light); Assert.Greater(Until(s, x => Did(x, Ev.Armor)), 0); Assert.Greater(Until(s, x => Did(x, Ev.Hit)), 0);
+        }
+
+        [Test] public void SimultaneousJabsTrade() { var s = Arena("dot", "dot", 60); Run(s, 4, Pad.Light, Pad.Light); Assert.Less(s.P[0].Hp, 1000); Assert.AreEqual(s.P[0].Hp, s.P[1].Hp); }
+
+        [Test] public void BufferAndDash()
+        {
+            var s = Arena("dot", "dot", 400); s.Step(Pad.Light, 0); Run(s, s.P[0].Char.Moves["5L"].Total - 4); s.Step(Pad.Heavy, 0); Run(s, 4); Assert.AreEqual("5H", s.P[0].Move.Id);
+            s = Arena("dot", "dot", 400); Run(s, 2, Pad.R); Run(s, 2); s.Step(Pad.R, 0); Assert.AreEqual(St.Dash, s.P[0].St);
+        }
+
+        [Test] public void MirroredInputsStayMirrored()
+        {
+            var s = Arena("vee", "vee", 260); var r = Rnd(7); int k = 0;
+            for (int i = 0; i < 3000; i++)
+            {
+                if (i % 5 == 0) k = (int)(r() * 256);
+                s.Step(k, (k & ~3) | ((k & 1) << 1) | ((k & 2) >> 1));
+                Assert.AreEqual(0, s.P[0].X + s.P[1].X, 1e-6, "frame " + i); Assert.AreEqual(s.P[0].Hp, s.P[1].Hp);
+            }
+        }
+
+        static Sim Play(string a, string b, long seed, int la, int lb)
+        {
+            var r = Rnd(seed); var s = new Sim(a, b); Cpu x = new Cpu(la, r), y = new Cpu(lb, r);
+            for (int n = 0; s.Phase != Phase.Match; n++)
+            {
+                Assert.Less(n, 60000); s.Step(x.Think(s, 0), y.Think(s, 1));
+                foreach (var p in s.P) { Assert.LessOrEqual(Math.Abs(p.X), Sim.Wall); Assert.That(p.Y, Is.InRange(0, 420)); }
+            }
+            return s;
+        }
+        [Test] public void CpuMatchesFinishInBounds() { foreach (var a in Ids) foreach (var b in Ids) for (int s = 1; s <= 3; s++) Play(a, b, s * 7919, 1, 1); }
+        [Test] public void HardBeatsEasy() => Assert.GreaterOrEqual(Enumerable.Range(1, 20).Count(s => Play("dot", "dot", s * 331, 2, 0).Winner == 0), 15);
+        [Test] public void SameSeedSameMatch() { Sim a = Play("dot", "vee", 42, 1, 1), b = Play("dot", "vee", 42, 1, 1); Assert.AreEqual(a.Tick, b.Tick); Assert.AreEqual(a.P[0].X, b.P[0].X); Assert.AreEqual(a.Winner, b.Winner); }
+    }
+}

@@ -1,0 +1,10 @@
+{
+    "name": "SquareUp.Tests",
+    "rootNamespace": "SquareUp",
+    "references": ["SquareUp.Core"],
+    "includePlatforms": ["Editor"],
+    "overrideReferences": true,
+    "precompiledReferences": ["nunit.framework.dll"],
+    "autoReferenced": false,
+    "defineConstraints": ["UNITY_INCLUDE_TESTS"]
+}

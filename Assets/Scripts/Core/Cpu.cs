@@ -1,0 +1,124 @@
+using System;
+using System.Collections.Generic;
+
+namespace SquareUp
+{
+    /// <summary>CPU opponent. It only presses buttons, and only sees the player React frames late.</summary>
+    public class Cpu
+    {
+        public static readonly string[] Levels = { "Easy", "Normal", "Hard" };
+
+        struct Look { public St St; public Move Move; public int F; public double Y; }
+
+        readonly int react, wait;
+        readonly double block, punish, confirm, antiAir, tech;
+        readonly Queue<int> plan = new Queue<int>();
+        readonly Queue<Look> seen = new Queue<Look>();
+        readonly Func<double> rnd;
+        string decided = "";
+
+        public Cpu(int level, Func<double> random = null)
+        {
+            rnd = random ?? new Random().NextDouble;
+            if (level <= 0) { react = 28; block = 0.35; punish = 0.25; confirm = 0.2; antiAir = 0.2; tech = 0.1; wait = 26; }
+            else if (level == 1) { react = 19; block = 0.62; punish = 0.6; confirm = 0.6; antiAir = 0.5; tech = 0.35; wait = 12; }
+            else { react = 13; block = 0.85; punish = 0.9; confirm = 0.92; antiAir = 0.8; tech = 0.6; wait = 4; }
+        }
+
+        bool Yes(double p) => rnd() < p;
+        void Hold(int mask, int frames) { for (int i = 0; i < frames; i++) plan.Enqueue(mask); }
+        void Tap(int dir, int button) { plan.Enqueue(dir | button); plan.Enqueue(dir | button); plan.Enqueue(dir); }
+        int Next() => plan.Count > 0 ? plan.Dequeue() : 0;
+
+        public int Think(Sim s, int i)
+        {
+            Fighter me = s.P[i], o = s.P[1 - i];
+            seen.Enqueue(new Look { St = o.St, Move = o.Move, F = o.F, Y = o.Y });
+            if (seen.Count > react) seen.Dequeue();
+            if (s.Phase != Phase.Fight) { plan.Clear(); return 0; }
+            var v = seen.Peek(); var mv = v.Move;
+            int fwd = o.X > me.X ? Pad.R : Pad.L, back = fwd ^ 3;
+            double gap = Math.Abs(o.X - me.X), near = 125 * me.Char.Scale;
+            string id = me.Char.Id;
+
+            if (me.St == St.Thrown)
+            {
+                if (me.F == 5 && s.Stop == 0 && Yes(tech)) return Pad.Throw;
+                plan.Clear(); return 0;
+            }
+            if (me.St == St.Attack && me.Contact > 0) // hit confirm, one decision per connecting move
+            {
+                string key = me.Move.Id + me.ContactF + ":" + o.Combo;
+                if (decided != key)
+                {
+                    decided = key; plan.Clear();
+                    if (me.Contact == 2 && Yes(confirm))
+                    {
+                        if (me.Move.Cancel.Contains("H")) Tap(0, Pad.Heavy);
+                        else if (me.Move.Cancel != "") Tap(me.Move.Id == "4H" && id == "dot" ? Pad.D : 0, Pad.Special);
+                    }
+                }
+            }
+            if (plan.Count > 0) return plan.Dequeue();
+            if (!me.Free && me.St != St.Jump && me.St != St.Block) return 0;
+            if (me.St == St.Jump)
+            {
+                if (!me.AirUsed && me.Vy < -3 && gap < 130 && me.Y > 25) Tap(0, Pad.Heavy);
+                return Next();
+            }
+
+            // defend against what was seen
+            Projectile shot = null;
+            foreach (var p in s.Shots) if (p.Owner != i && Math.Abs(p.X - me.X) < 130 && Math.Sign(p.Vx) == Math.Sign(me.X - p.X)) { shot = p; break; }
+            if (shot != null && Yes(block + 0.1)) { Hold(shot.Ground ? back | Pad.D : back, 12); return Next(); }
+            bool swinging = mv != null && v.St == St.Attack;
+            if (me.St == St.Block || (swinging && v.F < mv.Startup + mv.Active && gap < 210))
+            {
+                if (Yes(block)) { Hold(mv != null && mv.Guard == Guard.High ? back : back | Pad.D, 7); return Next(); }
+                Hold(0, 6); return 0;
+            }
+            if (v.Y > 30 && gap < 130 && o.Y > 20 && Yes(antiAir))
+            {
+                if (id == "dot") Tap(Pad.D, Pad.Special); else Tap(back, Pad.Heavy);
+                return Next();
+            }
+            if (((swinging && v.F >= mv.Startup + mv.Active) || (v.St == St.Land && o.Dur > 6)) && gap < near + 20 && Yes(punish)) { Tap(0, Pad.Heavy); return Next(); }
+
+            // neutral game
+            double r = rnd();
+            if (gap > 260)
+            {
+                if (id == "dot" && r < 0.4) Tap(0, Pad.Special);
+                else if (r < 0.55) Hold(fwd, 18);
+                else if (r < 0.75) { Hold(fwd, 2); Hold(0, 1); Hold(fwd, 2); Hold(0, 14); }
+                else if (r < 0.85) Hold(fwd | Pad.U, 6);
+                else Hold(id == "dot" ? back : 0, 12);
+            }
+            else if (gap > near)
+            {
+                if (r < 0.36) Hold(fwd, 9);
+                else if (r < 0.5) Hold(back, 10);
+                else if (r < 0.6) Hold(fwd | Pad.U, 6);
+                else if (r < 0.72) Tap(0, Pad.Special);
+                else if (r < 0.8) Tap(id == "brick" ? Pad.D : fwd, Pad.Special);
+                else if (r < 0.88) Tap(Pad.D, Pad.Heavy);
+                else Hold(0, 5);
+            }
+            else if (o.St == St.Down || o.St == St.Wake) Hold(r < 0.6 ? 0 : back, 8);
+            else if (r < 0.26) Tap(0, Pad.Light);
+            else if (r < 0.44) Tap(Pad.D, Pad.Light);
+            else if (r < 0.55) Tap(0, Pad.Heavy);
+            else if (r < 0.63) Tap(Pad.D, Pad.Heavy);
+            else if (r < 0.69) Tap(fwd, Pad.Heavy);
+            else if (r < 0.82)
+            {
+                if (gap >= 80) Hold(fwd, 6);
+                else if (id == "brick" && Yes(0.3)) Tap(fwd, Pad.Special);
+                else Tap(0, Pad.Throw);
+            }
+            else Hold(back | (Yes(0.5) ? Pad.D : 0), 14);
+            Hold(0, (int)Math.Floor(rnd() * wait));
+            return Next();
+        }
+    }
+}

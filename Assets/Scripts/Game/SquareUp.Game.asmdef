@@ -1,0 +1,7 @@
+{
+    "name": "SquareUp.Game",
+    "rootNamespace": "SquareUp",
+    "references": ["SquareUp.Core", "Unity.InputSystem"],
+    "autoReferenced": true,
+    "noEngineReferences": false
+}

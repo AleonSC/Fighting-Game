@@ -1,0 +1,7 @@
+{
+    "name": "SquareUp.Core",
+    "rootNamespace": "SquareUp",
+    "references": [],
+    "autoReferenced": true,
+    "noEngineReferences": true
+}

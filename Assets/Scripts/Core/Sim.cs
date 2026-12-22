@@ -1,0 +1,545 @@
+using System;
+using System.Collections.Generic;
+
+namespace SquareUp
+{
+    public enum St { Idle, WalkF, WalkB, Crouch, PreJump, Jump, Dash, BackDash, Attack, Hit, Block, Air, Down, Wake, Land, Throwing, Thrown, Win }
+    public enum Part { None, Startup, Active, Recovery }
+    public enum Phase { Intro, Fight, Over, Match }
+    public enum Ev { Swing, Hit, Block, Armor, Shoot, Stomp, Clash, Tech, Grab, Jump, Land, Thud, Go, Ko, Match }
+
+    public struct Event { public Ev Type; public double X, Y; public int Pow, Dir; public bool Counter; }
+
+    /// <summary>World-space box, y up.</summary>
+    public struct Box
+    {
+        public double X0, Y0, X1, Y1;
+        public Box(double x0, double y0, double x1, double y1) { X0 = x0; Y0 = y0; X1 = x1; Y1 = y1; }
+        public bool Overlaps(Box b) => X0 < b.X1 && b.X0 < X1 && Y0 < b.Y1 && b.Y0 < Y1;
+    }
+
+    public class Boxes
+    {
+        public readonly List<Box> Hurt = new List<Box>(5);
+        public Box? Hit, Grab;
+        public Box Push;
+        public bool Invulnerable, Armored;
+    }
+
+    public class Projectile { public int Owner; public Move Move; public double X, Y, Vx, R; public int Life; public bool Ground; public Box Box => new Box(X - R, Y - R, X + R, Y + R); }
+
+    public class Fighter
+    {
+        public Character Char;
+        public int Index;
+        public double X, Y, Vx, Vy, Push, PrevX;
+        public int Face, F, Contact, ContactF, Stun, Dur, Hp, Juggle, Combo, ComboDamage, LandRec, ThrowSafe;
+        public St St = St.Idle;
+        public Move Move, ThrownBy;
+        public bool Low, Knocked, AirUsed, ArmorUsed, PushMelee;
+        public int Held, PrevHeld;
+        // input buffer and double tap
+        internal int BufBtn, BufDirs, BufT, TapDir, TapT, DashReq, DashT;
+
+        public bool Airborne => Y > 0 || St == St.Jump || St == St.Air;
+        public bool Free => St == St.Idle || St == St.WalkF || St == St.WalkB || St == St.Crouch;
+        public double HalfWidth => 24 * Char.Scale;
+        internal int Toward => Face > 0 ? Pad.R : Pad.L;
+        internal int Away => Face > 0 ? Pad.L : Pad.R;
+
+        internal void Set(St s) { St = s; F = 0; if (s != St.Attack) Move = null; }
+
+        public Part Part => St != St.Attack ? Part.None : F < Move.Startup ? Part.Startup : F < Move.Startup + Move.Active ? Part.Active : Part.Recovery;
+
+        static bool In(int[] r, int f) => r != null && f >= r[0] && f <= r[1];
+        public bool Armored => St == St.Attack && !ArmorUsed && In(Move.Armor, F);
+        public bool Invulnerable =>
+            St == St.Down || St == St.Wake || St == St.Thrown || St == St.Throwing || St == St.Win ||
+            (St == St.BackDash && F <= 7) || (St == St.Air && (!Knocked || Juggle >= 3)) || (St == St.Attack && In(Move.Invuln, F));
+
+        public double[] GetPose()
+        {
+            switch (St)
+            {
+                case St.Attack:
+                {
+                    var m = Move;
+                    var rest = m.Air || (m.Hop != null && F >= m.Startup) ? Pose.Jump : m.Low ? Pose.Crouch : Pose.Idle;
+                    if (F < m.Startup)
+                    {
+                        double t = (double)F / m.Startup;
+                        if (t < 0.55) return Pose.Mix(rest, m.Windup, t / 0.55);
+                        t = (t - 0.55) / 0.45;
+                        return Pose.Mix(m.Windup, m.Strike, t * t);
+                    }
+                    if (F < m.Startup + m.Active) return m.Strike;
+                    double u = (F - m.Startup - m.Active + 1) / (double)(m.Recovery + 1);
+                    return Pose.Mix(m.Strike, rest, u < 0.25 ? 0 : (u - 0.25) / 0.75);
+                }
+                case St.Crouch: return Pose.Crouch;
+                case St.PreJump: return Pose.Mix(Pose.Idle, Pose.Crouch, 0.6);
+                case St.Land: return Pose.Mix(Pose.Crouch, Pose.Idle, Dur > 4 ? Math.Max(0, (double)F / Dur - 0.2) : 0.4);
+                case St.Jump: return Pose.Jump;
+                case St.Dash: return Pose.Dash;
+                case St.BackDash: return Pose.BackDash;
+                case St.Block: return Low ? Pose.BlockLow : Pose.Block;
+                case St.Hit: return Pose.Mix(Low ? Pose.HitLow : Pose.Hit, Low ? Pose.Crouch : Pose.Idle, Stun < 6 ? 1 - Stun / 6.0 : 0);
+                case St.Air: case St.Thrown: return Pose.Air;
+                case St.Down: return Pose.Down;
+                case St.Wake: return F < 9 ? Pose.Mix(Pose.Down, Pose.Crouch, F / 9.0) : Pose.Mix(Pose.Crouch, Pose.Idle, (F - 9) / 9.0);
+                case St.Throwing: return F < 20 ? Pose.Grab : F < 32 ? Pose.Toss : Pose.Mix(Pose.Toss, Pose.Idle, (F - 32) / 10.0);
+                case St.Win: return Pose.Mix(Pose.Idle, Pose.Win, Math.Min(1, F / 12.0));
+                default: return Pose.Idle;
+            }
+        }
+
+        Box World(double x0, double y0, double x1, double y1)
+        {
+            double k = Char.Scale, a = X + Face * x0 * k, b = X + Face * x1 * k;
+            return new Box(Math.Min(a, b), Y + y0 * k, Math.Max(a, b), Y + y1 * k);
+        }
+
+        /// <summary>Hit, hurt, throw and push boxes, all derived from the current pose.</summary>
+        public Boxes GetBoxes()
+        {
+            var q = GetPose();
+            bool low = St == St.Crouch || St == St.PreJump || St == St.Land || (Low && (St == St.Block || St == St.Hit)) || (St == St.Attack && Move.Low);
+            var o = new Boxes { Push = World(-24, 0, 24, low ? 96 : 140), Invulnerable = Invulnerable, Armored = Armored };
+            if (St == St.Down || St == St.Wake) o.Push.Y1 = Y + 30;
+            double hx = q[0], hy = q[1], cx = q[2], cy = q[3];
+            o.Hurt.Add(World(q[4] - 22, q[5] - 22, q[4] + 22, q[5] + 24));
+            o.Hurt.Add(World(Math.Min(hx, cx) - 20, Math.Min(hy, cy) - 6, Math.Max(hx, cx) + 20, Math.Max(hy, cy) + 12));
+            o.Hurt.Add(World(hx - 24, Airborne ? Math.Min(Math.Min(q[11], q[13]), hy - 10) : 0, hx + 26, hy));
+            if (St != St.Attack) return o;
+
+            // The striking limb is vulnerable along its length, but not its last 12 px.
+            var m = Move;
+            int root = m.Limb == Pose.HandF ? Pose.Chest : Pose.Hip;
+            double rx = q[root], ry = q[root + 1], tx = q[m.Limb], ty = q[m.Limb + 1];
+            double mx = (rx + tx) / 2, my = (ry + ty) / 2, ex = tx - 12;
+            o.Hurt.Add(World(Math.Min(rx, mx), Math.Min(ry, my) - 7, Math.Max(rx, mx), Math.Max(ry, my) + 7));
+            if (ex > mx) o.Hurt.Add(World(mx, Math.Min(my, ty) - 7, ex, Math.Max(my, ty) + 7));
+            if (Part == Part.Active)
+            {
+                if (m.Grab > 0) o.Grab = World(0, 50, m.Grab, 130);
+                else if (m.Shot == null) o.Hit = World(Math.Min(tx - 34, mx), ty - (m.Deep > 0 ? m.Deep : 13), tx + 11, ty + 13);
+            }
+            return o;
+        }
+    }
+
+    /// <summary>
+    /// The fight. Pure and deterministic: Step(a, b) advances exactly one 60 Hz frame from two input masks.
+    /// No UnityEngine code, so it can be tested, replayed or rolled back on its own.
+    /// </summary>
+    public class Sim
+    {
+        public const double Wall = 640;
+        public const int Wins = 2, RoundFrames = 99 * 60;
+        const double MaxGap = 840, Gravity = 0.75;
+        const int BufferFrames = 6;
+
+        public readonly Character[] Chars;
+        public readonly bool Endless;
+        public readonly Fighter[] P = new Fighter[2];
+        public readonly List<Projectile> Shots = new List<Projectile>();
+        public readonly List<Event> Events = new List<Event>();
+        public readonly int[] Won = new int[2];
+        public int Round, Tick, Stop, Time, PhaseT, Last = -1, Winner = -1;
+        public Phase Phase;
+        public string Reason = "";
+
+        public Sim(string a, string b, bool endless = false)
+        {
+            Chars = new[] { Roster.Get(a), Roster.Get(b) };
+            Endless = endless;
+            NewRound();
+        }
+
+        void NewRound()
+        {
+            Round++;
+            for (int i = 0; i < 2; i++) P[i] = new Fighter { Char = Chars[i], Index = i, X = i == 0 ? -130 : 130, Face = i == 0 ? 1 : -1, Hp = Chars[i].Hp };
+            Shots.Clear(); Stop = 0; Time = RoundFrames; Phase = Endless ? Phase.Fight : Phase.Intro; PhaseT = 0; Last = -1;
+        }
+
+        void Emit(Ev t, double x = 0, double y = 0, int pow = 1, bool counter = false, int dir = 0) =>
+            Events.Add(new Event { Type = t, X = x, Y = y, Pow = pow, Counter = counter, Dir = dir });
+
+        /* ---------- one frame ---------- */
+        public void Step(int a, int b)
+        {
+            Events.Clear(); Tick++;
+            bool live = Phase == Phase.Fight, frozen = Stop > 0;
+            ReadInput(P[0], live ? a : 0, frozen); ReadInput(P[1], live ? b : 0, frozen);
+            if (frozen) { Stop--; return; }
+            if (Phase == Phase.Intro && ++PhaseT > 80) { Phase = Phase.Fight; PhaseT = 0; Emit(Ev.Go); }
+            if (Phase == Phase.Match) return;
+
+            Update(P[0], P[1]); Update(P[1], P[0]);
+            Physics(P[0], P[1]); Physics(P[1], P[0]);
+            Separate(P[0], P[1]);
+            foreach (var s in Shots) { s.X += s.Vx; s.Life--; if (Math.Abs(s.X) > Wall + 40) s.Life = 0; }
+            if (Shots.Count == 2 && Shots[0].Owner != Shots[1].Owner && Shots[0].Box.Overlaps(Shots[1].Box))
+            {
+                Emit(Ev.Clash, (Shots[0].X + Shots[1].X) / 2, Shots[0].Y);
+                Shots[0].Life = Shots[1].Life = 0;
+            }
+            Shots.RemoveAll(s => s.Life <= 0);
+            if (Phase == Phase.Fight) Contacts();
+            Shots.RemoveAll(s => s.Life <= 0);
+            if (!Endless) Rules();
+        }
+
+        void Rules()
+        {
+            if (Phase == Phase.Fight)
+            {
+                Time--;
+                int a = P[0].Hp, b = P[1].Hp;
+                if (a > 0 && b > 0 && Time > 0) return;
+                bool ko = a <= 0 || b <= 0;
+                Last = a == b ? -1 : a > b ? 0 : 1;
+                Reason = ko ? (Last < 0 ? "Double KO" : "KO") : Last < 0 ? "Draw" : "Time";
+                if (Last < 0) { Won[0]++; Won[1]++; } else Won[Last]++;
+                Phase = Phase.Over; PhaseT = 0; Shots.Clear();
+                if (ko) Stop = 26;
+                Emit(Ev.Ko);
+            }
+            else if (Phase == Phase.Over && ++PhaseT > 170)
+            {
+                if (Won[0] < Wins && Won[1] < Wins) { NewRound(); return; }
+                Phase = Phase.Match; Winner = Won[0] == Won[1] ? -1 : Won[0] > Won[1] ? 0 : 1;
+                Emit(Ev.Match);
+            }
+        }
+
+        /* ---------- input ---------- */
+        static void ReadInput(Fighter p, int i, bool frozen)
+        {
+            if ((i & 3) == 3) i &= ~3; // opposite directions cancel out
+            if ((i & 12) == 12) i &= ~12;
+            int press = i & ~p.Held & Pad.Buttons;
+            p.PrevHeld = p.Held; p.Held = i;
+            if (p.BufT > 0 && !frozen) p.BufT--;
+            if (press != 0)
+            {
+                p.BufBtn = (press & Pad.Throw) != 0 ? Pad.Throw : (press & Pad.Special) != 0 ? Pad.Special : (press & Pad.Heavy) != 0 ? Pad.Heavy : Pad.Light;
+                p.BufDirs = i; p.BufT = BufferFrames;
+            }
+            int d = i & 3; // double tap inside 12 frames
+            if (p.TapT > 0) p.TapT--;
+            if (p.DashReq != 0 && p.DashT-- <= 0) p.DashReq = 0;
+            if (d != 0 && d != (p.PrevHeld & 3))
+            {
+                if (p.TapDir == d && p.TapT > 0) { p.DashReq = d; p.DashT = 4; p.TapT = 0; p.TapDir = 0; }
+                else { p.TapDir = d; p.TapT = 12; }
+            }
+        }
+
+        static string Pick(Fighter p)
+        {
+            int b = p.BufBtn, i = p.BufDirs;
+            bool dn = (i & Pad.D) != 0, fw = (i & p.Toward) != 0, bk = (i & p.Away) != 0;
+            if (p.Airborne) return p.AirUsed ? null : b == Pad.Light ? "jL" : b == Pad.Heavy ? "jH" : null;
+            if (b == Pad.Light) return dn ? "2L" : "5L";
+            if (b == Pad.Heavy) return dn ? "2H" : fw ? "6H" : bk ? "4H" : "5H";
+            if (b == Pad.Special) return dn ? "2S" : fw ? "6S" : "5S";
+            return "T";
+        }
+
+        bool Start(Fighter p, string id)
+        {
+            var m = p.Char.Moves[id];
+            if (m.Shot != null) foreach (var s in Shots) if (s.Owner == p.Index) return false; // one on screen
+            p.St = St.Attack; p.Move = m; p.F = 1; p.Contact = 0; p.ContactF = 0; p.ArmorUsed = false; p.BufT = 0; p.Low = m.Low;
+            if (m.Air) { p.AirUsed = true; p.LandRec = 4; } else p.Vx = 0;
+            Emit(Ev.Swing, p.X, 0, m.Heavy || m.Special ? 2 : 1);
+            return true;
+        }
+
+        bool UseBuffer(Fighter p)
+        {
+            if (p.BufT <= 0) return false;
+            var id = Pick(p);
+            return id != null && Start(p, id);
+        }
+
+        /* ---------- per-fighter update ---------- */
+        void Neutral(Fighter p, Fighter o)
+        {
+            p.Vx = 0; p.Combo = 0; p.ComboDamage = 0; p.Juggle = 0; p.Low = false;
+            if (o.X != p.X) p.Face = o.X > p.X ? 1 : -1;
+            if (Phase == Phase.Over)
+            {
+                if (Last == p.Index) p.Set(St.Win); else if (p.St != St.Idle) p.Set(St.Idle);
+                return;
+            }
+            if (UseBuffer(p)) return;
+            int i = p.Held; var c = p.Char;
+            if ((i & Pad.U) != 0) { p.Set(St.PreJump); p.F = 1; return; }
+            if (p.DashReq != 0 && (i & Pad.D) == 0)
+            {
+                bool f = p.DashReq == p.Toward;
+                p.DashReq = 0; p.Set(f ? St.Dash : St.BackDash); p.F = 1;
+                p.Vx = f ? p.Face * c.Dash : -p.Face * (c.Dash - 1);
+                return;
+            }
+            var next = St.Idle;
+            if ((i & Pad.D) != 0) next = St.Crouch;
+            else if ((i & p.Toward) != 0) { next = St.WalkF; p.Vx = p.Face * c.Walk; }
+            else if ((i & p.Away) != 0) { next = St.WalkB; p.Vx = -p.Face * c.Back; }
+            if (p.St != next) p.Set(next);
+        }
+
+        void ToNeutral(Fighter p, Fighter o) { p.Set(St.Idle); Neutral(p, o); }
+
+        void Update(Fighter p, Fighter o)
+        {
+            p.F++;
+            if (p.ThrowSafe > 0) p.ThrowSafe--;
+            switch (p.St)
+            {
+                case St.Idle: case St.WalkF: case St.WalkB: case St.Crouch: Neutral(p, o); break;
+                case St.PreJump:
+                    if (p.F > 4)
+                    {
+                        int d = p.Held & 3;
+                        p.Set(St.Jump); p.Vy = 14; p.Vx = d == Pad.R ? p.Char.Jump : d == Pad.L ? -p.Char.Jump : 0;
+                        p.AirUsed = false; p.LandRec = 0; Emit(Ev.Jump, p.X);
+                    }
+                    break;
+                case St.Jump: UseBuffer(p); break;
+                case St.Attack: UpdateAttack(p, o); break;
+                case St.Dash:
+                    if (p.F > 7 && UseBuffer(p)) break;
+                    if (p.F > 16) ToNeutral(p, o);
+                    break;
+                case St.BackDash:
+                    if (p.F > 14) p.Vx = 0;
+                    if (p.F > 22) ToNeutral(p, o);
+                    break;
+                case St.Land: p.Vx = 0; if (p.F > p.Dur) ToNeutral(p, o); break;
+                case St.Hit: case St.Block:
+                    p.Vx = 0;
+                    if (p.St == St.Block) p.Low = (p.Held & Pad.D) != 0;
+                    if (p.Stun > 0) p.Stun--; else { p.ThrowSafe = 5; ToNeutral(p, o); }
+                    break;
+                case St.Down: p.Vx = 0; if (p.F > 28 && p.Hp > 0) p.Set(St.Wake); break;
+                case St.Wake: if (p.F > 18) { p.ThrowSafe = 5; ToNeutral(p, o); } break;
+                case St.Throwing: if (p.F > 42) ToNeutral(p, o); break;
+                case St.Thrown:
+                    if (p.ThrownBy.Tech && p.F <= 8 && p.BufT > 0 && p.BufBtn == Pad.Throw) BreakThrow();
+                    else if (p.F == 24)
+                    {
+                        Hurt(p, p.ThrownBy.Damage);
+                        p.Set(St.Air); p.Knocked = true; p.Juggle = 9; p.Vx = o.Face * 5; p.Vy = 7;
+                        Emit(Ev.Hit, p.X, 90, 3); Stop = 8;
+                    }
+                    else { p.Y = p.F < 20 ? Math.Min(40, p.F * 2) : 40; p.X = o.X + o.Face * 56; }
+                    break;
+            }
+        }
+
+        void BreakThrow()
+        {
+            foreach (var z in P) { z.Set(St.Block); z.Stun = 14; z.Low = false; z.BufT = 0; z.Y = 0; z.Vx = 0; z.ThrowSafe = 20; z.Push = -z.Face * 11; }
+            Emit(Ev.Tech, (P[0].X + P[1].X) / 2, 120);
+        }
+
+        void UpdateAttack(Fighter p, Fighter o)
+        {
+            var m = p.Move;
+            if (p.Contact > 0 && p.BufT > 0 && p.F - p.ContactF <= 10 && m.Cancel != "")
+            {
+                var id = Pick(p);
+                if (id != null)
+                {
+                    var n = p.Char.Moves[id];
+                    if (((n.Special && m.Cancel.Contains("S")) || (n.Heavy && !n.Special && m.Cancel.Contains("H"))) && Start(p, id)) return;
+                }
+            }
+            if (p.F > m.Total)
+            {
+                if (p.Airborne) { p.AirUsed = true; p.Set(St.Jump); } else ToNeutral(p, o);
+                return;
+            }
+            if (m.Go != null) p.Vx = p.F >= m.Go.From && p.F <= m.Go.To && p.Contact == 0 ? p.Face * m.Go.Speed : 0;
+            if (m.Hop != null && p.F == m.Hop.Frame) { p.Vx = p.Face * m.Hop.Vx; p.Vy = m.Hop.Vy; p.Y = 0.01; p.LandRec = m.Land; }
+            if (m.Shot != null && p.F == m.Startup)
+            {
+                var q = m.Shot; double k = p.Char.Scale;
+                var s = new Projectile { Owner = p.Index, Move = m, X = p.X + p.Face * q.X * k, Y = q.Y * (q.Ground ? 1 : k), Vx = p.Face * q.V, R = q.R, Life = q.Life, Ground = q.Ground };
+                Shots.Add(s); Emit(q.Ground ? Ev.Stomp : Ev.Shoot, s.X, s.Y);
+            }
+        }
+
+        /* ---------- movement ---------- */
+        void Physics(Fighter p, Fighter o)
+        {
+            p.PrevX = p.X;
+            if (p.St == St.Thrown) { Clamp(p); return; }
+            p.X += p.Vx;
+            if (p.Push != 0)
+            {
+                p.X += p.Push; p.Push -= Math.Sign(p.Push);
+                double over = Clamp(p); // cornered: the attacker slides back instead
+                if (over != 0 && p.PushMelee && !o.Airborne) o.X -= over;
+            }
+            if (p.Airborne)
+            {
+                p.Y += p.Vy; p.Vy -= Gravity;
+                if (p.Y <= 0) Land(p);
+            }
+            Clamp(p);
+        }
+
+        void Land(Fighter p)
+        {
+            p.Y = 0; p.Vy = 0; p.Vx = 0;
+            if (p.St == St.Air && (p.Knocked || p.Hp <= 0)) { p.Set(St.Down); Emit(Ev.Thud, p.X, 0, 2); return; }
+            p.Dur = p.LandRec > 0 ? p.LandRec : 2; p.LandRec = 0; p.Set(St.Land); p.Low = false;
+            Emit(Ev.Land, p.X);
+        }
+
+        static double Clamp(Fighter p)
+        {
+            double lim = Wall - p.HalfWidth, x = Math.Max(-lim, Math.Min(lim, p.X)), over = p.X - x;
+            p.X = x; return over;
+        }
+
+        static void Separate(Fighter a, Fighter b)
+        {
+            bool Ghost(Fighter p) => p.St == St.Thrown || p.St == St.Throwing || p.St == St.Down;
+            if (!Ghost(a) && !Ghost(b))
+            {
+                Box A = a.GetBoxes().Push, B = b.GetBoxes().Push;
+                double gap = a.HalfWidth + b.HalfWidth - Math.Abs(a.X - b.X);
+                if (gap > 0 && A.Y0 < B.Y1 && B.Y0 < A.Y1)
+                {
+                    int s = a.X == b.X ? -a.Face : a.X < b.X ? -1 : 1;
+                    a.X += s * gap / 2; b.X -= s * gap / 2;
+                    double oa = Clamp(a), ob = Clamp(b);
+                    if (oa != 0) b.X -= oa;
+                    if (ob != 0) a.X -= ob;
+                }
+            }
+            double far = Math.Abs(a.X - b.X) - MaxGap;
+            if (far > 0) // share the excess between whoever moved apart this frame
+            {
+                int s = a.X < b.X ? -1 : 1;
+                double ma = Math.Max(0, (a.X - a.PrevX) * s), mb = Math.Max(0, (b.PrevX - b.X) * s), sum = ma + mb;
+                if (sum > 0) { a.X -= s * far * ma / sum; b.X += s * far * mb / sum; }
+            }
+        }
+
+        /* ---------- contact ---------- */
+        static int Round0(double v) => (int)Math.Floor(v + 0.5);
+
+        static void Hurt(Fighter p, double dmg)
+        {
+            p.Combo++;
+            int d = Math.Max(1, Round0(dmg * Math.Max(0.3, 1 - 0.1 * (p.Combo - 1)))); // combo scaling
+            p.ComboDamage += d; p.Hp = Math.Max(0, p.Hp - d);
+        }
+
+        // dir is the way the defender gets knocked: +1 right, -1 left
+        static bool Blocks(Fighter d, Guard g, int dir)
+        {
+            if (d.Airborne) return false;
+            bool ready = d.Free || (d.St == St.Land && d.Dur <= 4);
+            if (d.St != St.Block && !(ready && (d.Held & (dir > 0 ? Pad.R : Pad.L)) != 0)) return false;
+            bool low = (d.Held & Pad.D) != 0;
+            return g == Guard.Low ? low : g != Guard.High || !low;
+        }
+
+        struct Contact { public Fighter A, D; public Move M; public int Dir; public double X, Y; public bool Melee; }
+
+        void Strike(Contact c)
+        {
+            Fighter a = c.A, d = c.D; Move m = c.M;
+            int pow = m.Special ? 3 : m.Heavy ? 2 : 1;
+            Stop = Math.Max(Stop, pow == 3 ? 12 : pow == 2 ? 10 : 7);
+            void Touch(int kind) { if (c.Melee) { a.Contact = kind; a.ContactF = a.F; } }
+
+            if (d.Armored)
+            {
+                d.ArmorUsed = true; d.Hp = Math.Max(1, d.Hp - Round0(m.Damage / 2.0));
+                Touch(1); Emit(Ev.Armor, c.X, c.Y, pow); return;
+            }
+            d.Push = c.Dir * m.Push; d.PushMelee = c.Melee;
+            if (Blocks(d, m.Guard, c.Dir))
+            {
+                Touch(1);
+                if (m.Special) d.Hp = Math.Max(1, d.Hp - Round0(m.Damage * 0.1)); // chip never kills
+                d.Low = (d.Held & Pad.D) != 0; d.Set(St.Block); d.Stun = m.BlockStun; d.Vx = 0; d.Face = -c.Dir;
+                Emit(Ev.Block, c.X, c.Y, pow); return;
+            }
+            Touch(2);
+            bool counter = d.St == St.Attack && d.Part != Part.Recovery, wasAir = d.Airborne;
+            bool low = d.St == St.Crouch || ((d.St == St.Hit || d.St == St.Attack) && d.Low);
+            if (d.St != St.Hit && d.St != St.Air) { d.Combo = 0; d.ComboDamage = 0; }
+            Hurt(d, m.Damage * (counter ? 1.2 : 1));
+            d.BufT = 0; d.Face = -c.Dir;
+            if (wasAir || m.Knockdown || m.Launch > 0 || d.Hp <= 0)
+            {
+                bool kd = m.Knockdown || m.Launch > 0 || d.Hp <= 0 || (d.Knocked && d.St == St.Air);
+                d.Juggle = d.St == St.Air ? d.Juggle + 1 : 1;
+                d.Set(St.Air); d.Knocked = kd; d.Push = 0; d.Vx = c.Dir * (m.Launch > 0 ? 2 : 4);
+                d.Vy = d.Juggle > 1 ? 7 : m.Launch > 0 ? m.Launch : 6; d.Y = Math.Max(d.Y, 0.01); d.LandRec = 0;
+            }
+            else { d.Set(St.Hit); d.Low = low; d.Stun = m.HitStun + (counter ? 4 : 0); d.Vx = 0; }
+            Emit(Ev.Hit, c.X, c.Y, pow, counter, c.Dir);
+        }
+
+        static bool Meet(Box h, List<Box> list, ref Contact c)
+        {
+            foreach (var b in list)
+                if (h.Overlaps(b))
+                {
+                    c.X = (Math.Max(h.X0, b.X0) + Math.Min(h.X1, b.X1)) / 2; c.Y = (Math.Max(h.Y0, b.Y0) + Math.Min(h.Y1, b.Y1)) / 2;
+                    return true;
+                }
+            return false;
+        }
+
+        readonly List<Contact> todo = new List<Contact>();
+
+        void Contacts()
+        {
+            var B = new[] { P[0].GetBoxes(), P[1].GetBoxes() };
+            todo.Clear(); // collect first, apply after: simultaneous hits trade
+            for (int i = 0; i < 2; i++)
+            {
+                Fighter a = P[i], d = P[1 - i];
+                if (a.St != St.Attack || a.Contact > 0 || B[1 - i].Invulnerable || !B[i].Hit.HasValue) continue;
+                var c = new Contact { A = a, D = d, M = a.Move, Dir = d.X == a.X ? a.Face : d.X > a.X ? 1 : -1, Melee = true };
+                if (Meet(B[i].Hit.Value, B[1 - i].Hurt, ref c)) todo.Add(c);
+            }
+            foreach (var s in Shots)
+            {
+                if (B[1 - s.Owner].Invulnerable) continue;
+                var c = new Contact { A = P[s.Owner], D = P[1 - s.Owner], M = s.Move, Dir = Math.Sign(s.Vx) };
+                if (Meet(s.Box, B[1 - s.Owner].Hurt, ref c)) { s.Life = 0; todo.Add(c); }
+            }
+            if (todo.Count > 0) { foreach (var c in todo) Strike(c); return; } // strikes beat throws
+
+            bool g0 = Grabs(0, B), g1 = Grabs(1, B);
+            if (g0 && g1) BreakThrow();
+            else if (g0 || g1)
+            {
+                Fighter a = P[g0 ? 0 : 1], d = P[g0 ? 1 : 0];
+                d.ThrownBy = a.Move; a.Set(St.Throwing); d.Set(St.Thrown);
+                d.Face = -a.Face; d.Combo = 0; d.ComboDamage = 0; d.Vx = d.Push = a.Vx = a.Push = 0;
+                Emit(Ev.Grab, d.X, 120);
+            }
+        }
+
+        bool Grabs(int i, Boxes[] B)
+        {
+            Fighter a = P[i], d = P[1 - i];
+            return B[i].Grab.HasValue && a.Contact == 0 && !B[1 - i].Invulnerable && !d.Airborne && d.St != St.PreJump && d.St != St.Hit && d.St != St.Block
+                && d.ThrowSafe == 0 && B[i].Grab.Value.Overlaps(B[1 - i].Push);
+        }
+    }
+}
