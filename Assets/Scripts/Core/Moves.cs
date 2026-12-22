@@ -6,6 +6,7 @@ namespace SquareUp
     public static class Pad
     {
         public const int L = 1, R = 2, U = 4, D = 8, Light = 16, Heavy = 32, Special = 64, Throw = 128, Dash = 256;
+        public const int Rematch = 512; // online only: asks for another match
         public const int Buttons = Light | Heavy | Special | Throw;
     }
 
@@ -108,6 +109,30 @@ namespace SquareUp
         };
 
         public static readonly Character[] All = Build();
+        /// <summary>Changes whenever any fighter or move does, so mismatched builds refuse to play each other.</summary>
+        public static readonly int RulesHash = HashRules();
+        static int HashRules()
+        {
+            var h = new Hash(); h.Add(1); // bump this when the rules in Sim change
+            foreach (var c in All)
+            {
+                h.Add(c.Hp); h.Add(c.Scale); h.Add(c.Walk); h.Add(c.Back); h.Add(c.Jump); h.Add(c.Dash);
+                foreach (var id in c.Order)
+                {
+                    var m = c.Moves[id];
+                    foreach (int v in new[] { m.Startup, m.Active, m.Recovery, m.Damage, m.HitStun, m.BlockStun, m.Push, (int)m.Guard, m.Limb, m.Cancel.Length, m.Land }) h.Add(v);
+                    h.Add(m.Launch); h.Add(m.Deep); h.Add(m.Grab);
+                    if (m.Go != null) { h.Add(m.Go.From); h.Add(m.Go.To); h.Add(m.Go.Speed); }
+                    if (m.Hop != null) { h.Add(m.Hop.Frame); h.Add(m.Hop.Vx); h.Add(m.Hop.Vy); }
+                    if (m.Shot != null) { h.Add(m.Shot.X); h.Add(m.Shot.Y); h.Add(m.Shot.V); h.Add(m.Shot.R); h.Add(m.Shot.Life); }
+                    foreach (var r in new[] { m.Invuln, m.Armor }) if (r != null) { h.Add(r[0]); h.Add(r[1]); }
+                    foreach (var v in m.Windup) h.Add(v);
+                    foreach (var v in m.Strike) h.Add(v);
+                }
+            }
+            return h.Value;
+        }
+
         public static Character Get(string id)
         {
             foreach (var c in All) if (c.Id == id) return c;

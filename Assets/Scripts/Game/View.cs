@@ -37,10 +37,10 @@ namespace SquareUp
         }
 
         /// <summary>Call once per simulated frame.</summary>
-        public void Tick(Sim s)
+        public void Tick(Sim s, List<Event> events)
         {
             clock++;
-            foreach (var e in s.Events)
+            foreach (var e in events)
             {
                 switch (e.Type)
                 {

@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Net;
 using UnityEngine;
 using UnityEngine.InputSystem;
 
@@ -8,8 +9,8 @@ namespace SquareUp
     /// <summary>The game loop, menus and on-screen text. Creates itself when Play starts, in any scene.</summary>
     public class Game : MonoBehaviour
     {
-        enum Mode { Cpu, Two, Training }
-        enum Card { None, Pause, Moves, Results }
+        enum Mode { Cpu, Two, Training, Online }
+        enum Card { None, Pause, Moves, Results, Lobby, Ended }
         enum Dummy { Stand, Crouch, Jump, Block, Fight }
         static readonly string[] DummyNames = { "stand", "crouch", "jump", "block all", "fight back" };
 
@@ -23,6 +24,7 @@ namespace SquareUp
         int[] pick = { 0, 1 };
         Mode mode; int level = 1; Dummy dummy; Card card; int moveTab;
         bool playing, paused, showBoxes, stepOnce, mute;
+        Lobby lobby; NetGame net; string friend = "", ended = ""; bool rematch; int matchFrames;
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
         static void Boot()
@@ -33,6 +35,7 @@ namespace SquareUp
         void Awake()
         {
             QualitySettings.vSyncCount = 1; Application.targetFrameRate = -1;
+            Application.runInBackground = true; // an online match can't wait for you to tab back
             cam = Camera.main;
             if (cam == null) { cam = new GameObject("Camera").AddComponent<Camera>(); cam.tag = "MainCamera"; }
             if (FindAnyObjectByType<AudioListener>() == null) cam.gameObject.AddComponent<AudioListener>();
@@ -48,7 +51,7 @@ namespace SquareUp
             display = Resources.Load<Font>("Fonts/DelaGothicOne-Regular"); text = Resources.Load<Font>("Fonts/Outfit-SemiBold");
 
             pick[0] = Mathf.Clamp(PlayerPrefs.GetInt("p1", 0), 0, 2); pick[1] = Mathf.Clamp(PlayerPrefs.GetInt("p2", 1), 0, 2);
-            mode = (Mode)Mathf.Clamp(PlayerPrefs.GetInt("mode", 0), 0, 2); level = Mathf.Clamp(PlayerPrefs.GetInt("level", 1), 0, 2);
+            mode = (Mode)Mathf.Clamp(PlayerPrefs.GetInt("mode", 0), 0, 3); level = Mathf.Clamp(PlayerPrefs.GetInt("level", 1), 0, 2);
             sfx.Mute = mute = PlayerPrefs.GetInt("mute", 0) == 1;
             focus = "go";
         }
@@ -62,17 +65,59 @@ namespace SquareUp
         /* ---------- flow ---------- */
         void Begin()
         {
+            if (mode == Mode.Online) { OpenLobby(); return; }
             bool training = mode == Mode.Training;
             sim = new Sim(Roster.All[pick[0]].Id, Roster.All[pick[1]].Id, training);
             cpu = new Cpu(level); showBoxes = training; paused = false; playing = true; card = Card.None; acc = 0;
             view.Reset(); controls.Clear(); ResetMeter(); Save();
         }
-        void ToMenu() { playing = false; card = Card.None; focus = "go"; }
-        void Open(Card c) { card = c; paused = true; focus = "resume"; }
-        void Resume() { if (sim.Phase == Phase.Match) return; card = Card.None; paused = false; controls.Clear(); }
+        void OpenLobby()
+        {
+            Hangup(); Save(); playing = false; card = Card.Lobby; focus = "call";
+            lobby = new Lobby(pick[0], PlayerPrefs.GetString("friend", ""));
+        }
+        void Hangup() { lobby?.Dispose(); lobby = null; net = null; Controls.StopEditing(); }
+        void OnDestroy() => Hangup();
+
+        void UpdateLobby()
+        {
+            double now = Time.realtimeSinceStartupAsDouble;
+            if (Controls.Down(Key.Escape)) { ToMenu(); return; }
+            lobby.Typed = Controls.Edit(lobby.Typed);
+            lobby.Update(now);
+            if (lobby.Net == null || lobby.Net.Status != NetStatus.Playing) return;
+            // connected: the sim comes from the netcode
+            net = lobby.Net; sim = net.Sim; friend = lobby.NameOf(net.Peer); Controls.StopEditing();
+            if (lobby.Typed != "") PlayerPrefs.SetString("friend", lobby.Typed.Trim());
+            showBoxes = false; paused = false; playing = true; rematch = false; matchFrames = 0; card = Card.None; acc = 0;
+            view.Reset(); controls.Clear();
+        }
+
+        void TickOnline()
+        {
+            if (!net.Ready()) return; // waiting for the other side: keep the presses for the next frame
+            net.Advance((card == Card.None ? controls.Take(0) : 0) | (rematch ? Pad.Rematch : 0));
+            foreach (var e in net.Roll.Fresh) sfx.Play(e);
+            view.Tick(sim, net.Roll.Fresh);
+            // only trust the result once it is too old to be rewound
+            matchFrames = sim.Phase == Phase.Match ? matchFrames + 1 : 0;
+            if (matchFrames == Rollback.MaxGuess + 2) { card = Card.Results; focus = "restart"; }
+            else if (matchFrames == 0 && card == Card.Results) { card = Card.None; rematch = false; view.Reset(); controls.Clear(); }
+        }
+        void CheckConnection()
+        {
+            if (net == null || net.Status == NetStatus.Playing) return;
+            ended = net.Status == NetStatus.Left ? $"{friend} left the match." : net.Status == NetStatus.Lost ? $"The connection to {friend} was lost."
+                : "The two games stopped matching, so the match was ended.";
+            lastMe = net.Me; Hangup(); card = Card.Ended; focus = "restart";
+        }
+
+        void ToMenu() { Hangup(); playing = false; card = Card.None; focus = "go"; }
+        void Open(Card c) { card = c; paused = mode != Mode.Online; focus = "resume"; }
+        void Resume() { if (card == Card.Ended || sim.Phase == Phase.Match) return; card = Card.None; paused = false; controls.Clear(); }
         void TogglePause()
         {
-            if (card == Card.Results) return;
+            if (card == Card.Results || card == Card.Ended) return;
             if (card != Card.None || paused) Resume(); else Open(Card.Pause);
         }
         void StepFrame() { if (!paused) paused = true; else stepOnce = true; }
@@ -82,7 +127,9 @@ namespace SquareUp
         {
             Layout();
             Navigate();
-            if (playing)
+            if (card == Card.Lobby) UpdateLobby();
+            if (net != null) { net.Poll(Time.realtimeSinceStartupAsDouble); CheckConnection(); }
+            if (playing && card != Card.Ended)
             {
                 Hotkeys();
                 controls.Poll(mode == Mode.Two);
@@ -96,7 +143,7 @@ namespace SquareUp
             Paint();
         }
 
-        void OnApplicationFocus(bool on) { if (!on && playing && !paused && mode != Mode.Training) Open(Card.Pause); }
+        void OnApplicationFocus(bool on) { if (!on && playing && !paused && mode != Mode.Training && mode != Mode.Online) Open(Card.Pause); }
 
         void Hotkeys()
         {
@@ -114,12 +161,13 @@ namespace SquareUp
 
         void TickOnce()
         {
+            if (mode == Mode.Online) { if (net != null) TickOnline(); return; }
             if (paused && !stepOnce) return;
             stepOnce = false;
             int a = controls.Take(0), b = mode == Mode.Two ? controls.Take(1) : mode == Mode.Cpu ? cpu.Think(sim, 1) : DummyInput();
             sim.Step(a, b);
             foreach (var e in sim.Events) sfx.Play(e);
-            view.Tick(sim);
+            view.Tick(sim, sim.Events);
             if (mode == Mode.Training) Measure();
             foreach (var e in sim.Events) if (e.Type == Ev.Match) { Open(Card.Results); focus = "restart"; }
         }
@@ -193,7 +241,8 @@ namespace SquareUp
             if (!playing)
             {
                 g.Rect(0, 0, W, H, Ink.Sun);
-                for (int i = 0; i < 2; i++) View.Portrait(g, Roster.All[pick[i]], i, W * (i == 0 ? 0.26f : 0.74f), 306, 1.02f, Time.unscaledTime * 60);
+                if (mode == Mode.Online) g.Circle(W * 0.74f, 306 - 96 * 1.02f, 108 * 1.02f, Ink.SunPale);
+                for (int i = 0; i < (mode == Mode.Online ? 1 : 2); i++) View.Portrait(g, Roster.All[pick[i]], i, W * (i == 0 ? 0.26f : 0.74f), 306, 1.02f, Time.unscaledTime * 60);
             }
             else { view.Draw(g, sim, W, showBoxes); Bars(); }
             // cover anything that spilled outside the frame
@@ -282,7 +331,7 @@ namespace SquareUp
             if (UnityEngine.Event.current.type != EventType.Repaint) return;
             if (style == null) style = new GUIStyle { wordWrap = false, clipping = TextClipping.Overflow };
             building.Clear();
-            if (!playing) Menu(); else { Hud(); if (card == Card.None) Toolbar(); else Panel(); }
+            if (!playing) { if (card == Card.Lobby) LobbyCard(); else Menu(); } else { Hud(); if (card == Card.None) Toolbar(); else Panel(); }
             buttons.Clear(); buttons.AddRange(building);
         }
 
@@ -292,20 +341,25 @@ namespace SquareUp
             for (int i = 0; i < 2; i++)
             {
                 float cx = W * (i == 0 ? 0.26f : 0.74f); int side = i; var c = Roster.All[pick[i]];
+                if (i == 1 && mode == Mode.Online)
+                {
+                    Label("?", cx, 208, 110, Ink.Dark, 0, true); Label("Your friend", cx, 336, 28, Ink.Dark, 0, true); Label("Picks on their own computer", cx, 360, 16, Ink.Dark, 0);
+                    continue;
+                }
                 Label(c.Name, cx, 336, 28, Ink.Dark, 0, true); Label(c.Style, cx, 360, 16, Ink.Dark, 0);
                 for (int n = 0; n < 3; n++) { int k = n; Btn($"p{i}{n}", Roster.All[n].Name, cx - 142 + n * 97, 378, 90, 38, pick[i] == n, Ink.Main[i], () => { pick[side] = k; Save(); }); }
             }
-            string[] modes = { "Vs CPU", "2 players", "Training" };
-            bool lv = mode != Mode.Two; float x = W / 2 - (lv ? 305 : 157);
-            for (int n = 0; n < 3; n++) { int k = n; Btn("m" + n, modes[n], x + n * 106, 432, 100, 38, (int)mode == n, Ink.Dark, () => { mode = (Mode)k; Save(); }); }
-            if (lv) for (int n = 0; n < 3; n++) { int k = n; Btn("l" + n, Cpu.Levels[n], x + 342 + n * 91, 432, 85, 38, level == n, Ink.Dark, () => { level = k; Save(); }); }
-            Btn("go", mode == Mode.Training ? "Train" : "Fight", W / 2 - 95, 482, 190, 48, true, Ink.Dark, Begin, false, 23, true);
+            string[] modes = { "Vs CPU", "2 players", "Online", "Training" }; Mode[] order = { Mode.Cpu, Mode.Two, Mode.Online, Mode.Training };
+            bool lv = mode == Mode.Cpu || mode == Mode.Training; float x = W / 2 - (lv ? 358 : 209);
+            for (int n = 0; n < 4; n++) { var k = order[n]; Btn("m" + n, modes[n], x + n * 106, 432, 100, 38, mode == k, Ink.Dark, () => { mode = k; Save(); }); }
+            if (lv) for (int n = 0; n < 3; n++) { int k = n; Btn("l" + n, Cpu.Levels[n], x + 448 + n * 91, 432, 85, 38, level == n, Ink.Dark, () => { level = k; Save(); }); }
+            Btn("go", mode == Mode.Training ? "Train" : mode == Mode.Online ? "Connect" : "Fight", W / 2 - 95, 482, 190, 48, true, Ink.Dark, Begin, false, 23, true);
         }
 
         void Hud()
         {
             Color ink = showBoxes ? Color.white : (Color)Ink.Dark;
-            string[] who = mode == Mode.Two ? new[] { "P1", "P2" } : mode == Mode.Cpu ? new[] { "You", "CPU" } : new[] { "You", "Dummy" };
+            string[] who = mode == Mode.Two ? new[] { "P1", "P2" } : mode == Mode.Cpu ? new[] { "You", "CPU" } : mode == Mode.Online ? (Me == 0 ? new[] { "You", friend } : new[] { friend, "You" }) : new[] { "You", "Dummy" };
             for (int i = 0; i < 2; i++)
             {
                 float x = i == 0 ? 16 : W - 16; int anchor = i == 0 ? -1 : 1; var hurt = sim.P[1 - i];
@@ -320,6 +374,7 @@ namespace SquareUp
                 for (int a = 0; a < 12; a++) Label(big, W / 2 + Mathf.Cos(a * Mathf.PI / 6) * 7, 205 + Mathf.Sin(a * Mathf.PI / 6) * 7, 82, Ink.Dark, 0, true);
                 Label(big, W / 2, 205, 82, Color.white, 0, true);
             }
+            if (net != null && card == Card.None) Label(net.Waiting ? $"Waiting for {friend}..." : $"{Mathf.RoundToInt((float)net.Ping * 1000)} ms", W - 16, 521, 15, Color.white, 1);
             if (showBoxes) for (int i = 0; i < Legend.Length; i++) Label(Legend[i], 31 + LegendX[i], View.Floor - 17, 14, LegendColor[i]);
             if (mode != Mode.Training) return;
             string info = lastMove == null ? "Attack to see its frame data"
@@ -333,7 +388,7 @@ namespace SquareUp
         {
             const float y = 508, h = 27; float x = 16; Color on = Ink.Sun;
             void Add(string id, string s, float w, bool lit, Action act) { Btn(id, s, x, y, w, h, true, lit ? on : (Color)Ink.Dark, act, true, 14); x += w + 6; }
-            Add("pause", paused ? "Resume (P)" : "Pause (P)", 98, false, TogglePause);
+            Add("pause", mode == Mode.Online ? "Menu (P)" : paused ? "Resume (P)" : "Pause (P)", 98, false, TogglePause);
             Add("boxes", "Hitboxes (B)", 106, showBoxes, () => showBoxes = !showBoxes);
             if (mode == Mode.Training)
             {
@@ -341,9 +396,50 @@ namespace SquareUp
                 Add("reset", "Reset (R)", 84, false, ResetTraining);
                 Add("dummy", $"Dummy: {DummyNames[(int)dummy]} (V)", 184, false, NextDummy);
             }
-            Add("moves", "Moves", 66, false, () => { moveTab = pick[0]; Open(Card.Moves); });
+            if (mode != Mode.Online) Add("moves", "Moves", 66, false, () => { moveTab = pick[0]; Open(Card.Moves); });
             Add("mute", "Mute (M)", 82, mute, ToggleMute);
         }
+
+        int lastMe; int Me => net != null ? net.Me : mode == Mode.Online ? lastMe : 0;
+
+        void LobbyCard()
+        {
+            Fill(0, 0, W, H, Ink.Fade(Ink.Dark, 0.8f));
+            const float pw = 640, ph = 460; float x = (W - pw) / 2, y = (H - ph) / 2; Color ink = Ink.Dark;
+            Fill(x, y, pw, ph, Ink.Paper, 10); x += 26; float right = x + pw - 52;
+            Label("Play online", x, y + 42, 32, ink, -1, true);
+            var n = lobby.Net; double now = Time.realtimeSinceStartupAsDouble;
+            Btn("menu", "Back", right - 90, y + 22, 90, 38, true, Ink.Plum, ToMenu);
+            if (n == null) { Label(lobby.Problem, x, y + 100, 16, ink); return; }
+
+            if (n.Status == NetStatus.WrongVersion)
+            {
+                Label("You and your friend have different versions of the game.", x, y + 100, 17, ink); Label("Both get the latest one, then try again.", x, y + 126, 17, ink); return;
+            }
+            if (n.Status == NetStatus.Calling)
+            {
+                string who = n.Peer.Address.Equals(lastCalled) ? lobby.Calling : lobby.NameOf(n.Peer);
+                Label($"Calling {who}...", x, y + 110, 20, ink);
+                if (now - lobby.CallingSince > 5) { Label("No answer yet. They need this Play online screen open.", x, y + 146, 16, ink); Label("If they do, their firewall may be blocking the game.", x, y + 170, 16, ink); }
+                Btn("hang", "Stop calling", x, y + 210, 130, 42, true, Ink.Plum, n.Hang); return;
+            }
+            Label($"Your Tailscale address is {lobby.Address}", x, y + 90, 17, ink);
+            Label("Friends can call you while this is open, or you can call them.", x, y + 115, 16, ink);
+            Label("On your tailnet", x, y + 156, 18, ink);
+            int shown = Mathf.Min(6, lobby.Devices.Count);
+            if (shown == 0) Label("No other computers found. Type an address below instead.", x, y + 184, 16, ink);
+            for (int i = 0; i < shown; i++)
+            {
+                var d = lobby.Devices[i]; string name = d.Name.Length > 20 ? d.Name.Substring(0, 19) + "..." : d.Name;
+                Btn("d" + i, name, x + i % 3 * 198, y + 176 + i / 3 * 48, 190, 42, true, Ink.Plum, () => { lastCalled = d.Address; lobby.Call(d.Name, d.Address, Time.realtimeSinceStartupAsDouble); });
+            }
+            Label("Or type an address or device name", x, y + 306, 18, ink);
+            Fill(x, y + 326, 448, 44, ink, 6); Fill(x + 2, y + 328, 444, 40, Color.white, 5);
+            Label(lobby.Typed + (now % 1 < 0.5 ? "|" : ""), x + 14, y + 348, 17, ink);
+            Btn("call", "Call", x + 458, y + 326, 130, 44, true, Ink.Main[0], () => { lastCalled = null; lobby.CallTyped(); });
+            Label(lobby.Problem, x, y + 400, 16, ink);
+        }
+        IPAddress lastCalled;
 
         void Panel()
         {
@@ -352,10 +448,17 @@ namespace SquareUp
             Fill(x, y, pw, ph, Ink.Paper, 10); x += 26;
             Color ink = Ink.Dark;
             if (card == Card.Moves) { MoveList(x, y, pw - 52); return; }
-            string title = card == Card.Pause ? "Paused" : sim.Winner < 0 ? "Draw" : mode == Mode.Two ? $"Player {sim.Winner + 1} wins" : sim.Winner == 0 ? "You win" : "CPU wins";
+            string title = card == Card.Ended ? "Match over" : card == Card.Pause ? (mode == Mode.Online ? "Menu" : "Paused") : sim.Winner < 0 ? "Draw" : mode == Mode.Two ? $"Player {sim.Winner + 1} wins" : sim.Winner == Me ? "You win" : mode == Mode.Online ? "You lose" : "CPU wins";
             Label(title, x, y + 42, 32, ink, -1, true);
             float by = y + ph - 62, bx = x;
             void Add(string id, string s, float w, Action act) { Btn(id, s, bx, by, w, 40, false, ink, act, true); bx += w + 10; }
+            if (card == Card.Ended) { Label(ended, x, y + 88, 18, ink); Add("restart", "Play online", 130, OpenLobby); Add("menu", "Main menu", 120, ToMenu); return; }
+            if (card == Card.Results && mode == Mode.Online)
+            {
+                Label(rematch ? $"Waiting for {friend}..." : sim.Ready[1 - Me] ? $"{friend} wants a rematch." : $"{sim.Won[Me]} - {sim.Won[1 - Me]}", x, y + 88, 18, ink);
+                if (!rematch) Add("restart", "Rematch", 110, () => rematch = true);
+                Add("menu", "Leave", 90, ToMenu); return;
+            }
             if (card == Card.Results)
             {
                 Label($"{sim.Chars[0].Name} {sim.Won[0]} - {sim.Won[1]} {sim.Chars[1].Name}", x, y + 88, 18, ink);
@@ -368,6 +471,7 @@ namespace SquareUp
             foreach (var s in lines) { Label(s, x, ly, 17, ink); ly += 25; }
             ly += 12;
             foreach (var s in new[] { "Hold away to block. Add down to block lows.", "Dash to dodge, on the ground or in the air. Its start can't be hit.", "Press up again in the air to double jump.", "Press throw to escape a throw.", "Lights cancel into heavies, heavies into specials." }) { Label(s, x, ly, 17, ink); ly += 25; }
+            if (mode == Mode.Online) { Label("The match keeps going while this is open.", x + 250, y + 42, 15, ink); Add("resume", "Resume", 100, Resume); Add("menu", "Leave match", 130, ToMenu); return; }
             Add("resume", "Resume", 100, Resume); Add("moves", "Moves", 90, () => { moveTab = pick[0]; card = Card.Moves; }); Add("restart", "Restart", 100, Begin); Add("menu", "Change fighters", 160, ToMenu);
         }
 

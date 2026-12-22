@@ -83,18 +83,34 @@ namespace SquareUp
             if (kb != null) foreach (var k in keys) if (kb[k].wasPressedThisFrame) return true;
             return false;
         }
+        /* typing, for the online address box */
+        static string typed = ""; static Keyboard listening;
+        static void OnText(char c) { if (!char.IsControl(c) && c != ' ' && typed.Length < 80) typed += c; }
+        /// <summary>Applies this frame's typing, backspace and paste to the text.</summary>
+        public static string Edit(string text)
+        {
+            var kb = Keyboard.current; if (kb == null) return text;
+            if (listening != kb) { if (listening != null) listening.onTextInput -= OnText; kb.onTextInput += OnText; listening = kb; typed = ""; }
+            bool command = kb[Key.LeftCtrl].isPressed || kb[Key.RightCtrl].isPressed || kb[Key.LeftMeta].isPressed || kb[Key.RightMeta].isPressed;
+            if (command) { typed = ""; if (kb[Key.V].wasPressedThisFrame) text = (GUIUtility.systemCopyBuffer ?? "").Trim(); }
+            text += typed; typed = "";
+            if (kb[Key.Backspace].wasPressedThisFrame && text.Length > 0) text = command ? "" : text.Substring(0, text.Length - 1);
+            return text.Length > 60 ? text.Substring(0, 60) : text;
+        }
+        public static void StopEditing() { if (listening != null) listening.onTextInput -= OnText; listening = null; typed = ""; }
+
         static bool AnyPad(System.Func<Gamepad, bool> f) { foreach (var p in Gamepad.all) if (f(p)) return true; return false; }
         public static bool Start => AnyPad(p => p.startButton.wasPressedThisFrame);
-        public static bool Confirm => Down(Key.Enter, Key.NumpadEnter, Key.Space) || AnyPad(p => p.buttonSouth.wasPressedThisFrame);
+        public static bool Confirm => Down(Key.Enter, Key.NumpadEnter) || (listening == null && Down(Key.Space)) || AnyPad(p => p.buttonSouth.wasPressedThisFrame);
         public static Vector2 Nav
         {
             get
             {
-                Vector2 v = Vector2.zero;
-                if (Down(Key.LeftArrow, Key.A) || AnyPad(p => p.dpad.left.wasPressedThisFrame || p.leftStick.left.wasPressedThisFrame)) v.x = -1;
-                if (Down(Key.RightArrow, Key.D) || AnyPad(p => p.dpad.right.wasPressedThisFrame || p.leftStick.right.wasPressedThisFrame)) v.x = 1;
-                if (Down(Key.UpArrow, Key.W) || AnyPad(p => p.dpad.up.wasPressedThisFrame || p.leftStick.up.wasPressedThisFrame)) v.y = -1;
-                if (Down(Key.DownArrow, Key.S) || AnyPad(p => p.dpad.down.wasPressedThisFrame || p.leftStick.down.wasPressedThisFrame)) v.y = 1;
+                Vector2 v = Vector2.zero; bool letters = listening == null;
+                if (Down(Key.LeftArrow) || (letters && Down(Key.A)) || AnyPad(p => p.dpad.left.wasPressedThisFrame || p.leftStick.left.wasPressedThisFrame)) v.x = -1;
+                if (Down(Key.RightArrow) || (letters && Down(Key.D)) || AnyPad(p => p.dpad.right.wasPressedThisFrame || p.leftStick.right.wasPressedThisFrame)) v.x = 1;
+                if (Down(Key.UpArrow) || (letters && Down(Key.W)) || AnyPad(p => p.dpad.up.wasPressedThisFrame || p.leftStick.up.wasPressedThisFrame)) v.y = -1;
+                if (Down(Key.DownArrow) || (letters && Down(Key.S)) || AnyPad(p => p.dpad.down.wasPressedThisFrame || p.leftStick.down.wasPressedThisFrame)) v.y = 1;
                 return v;
             }
         }

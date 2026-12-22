@@ -18,9 +18,18 @@ Against the CPU and in training you can also move with the arrows and attack wit
 - **Escape a throw:** press throw.
 - **Combo:** light, heavy, special, pressing each as the last one connects.
 
+## Play online with Tailscale
+
+1. Both players install [Tailscale](https://tailscale.com/download) and sign in. You need to be on the same tailnet, or one of you shares their computer with the other.
+2. Both open the same version of the game, pick a fighter, then choose Online and Connect.
+3. One player clicks the other's computer, or types its Tailscale address.
+
+No server or port forwarding. If a call isn't answered, allow the game (or the Unity editor) through the firewall: it uses UDP port 47777.
+
 ## Code
 
 - `Scripts/Core`: the fight itself, plain C# at a fixed 60 fps. `Moves.cs` holds every pose and move, `Sim.cs` the rules, `Cpu.cs` the opponent.
+- `Scripts/Core/Net`: online play. `Rollback.cs` keeps both sides in step from inputs alone, `NetGame.cs` is the connection, `Tailnet.cs` finds devices. If you change the rules in `Sim.cs`, bump the number in `HashRules` in `Moves.cs` so old versions refuse to connect.
 - `Scripts/Game`: drawing, input, sound and menus. Rebind keys in `Controls.cs`.
 - `Tests`: run them from Window > General > Test Runner, EditMode.
 

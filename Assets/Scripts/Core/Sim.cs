@@ -26,7 +26,32 @@ namespace SquareUp
         public bool Invulnerable, Armored;
     }
 
-    public class Projectile { public int Owner; public Move Move; public double X, Y, Vx, R; public int Life; public bool Ground; public Box Box => new Box(X - R, Y - R, X + R, Y + R); }
+    /// <summary>FNV-1a. Positions count to 1/1024 px.</summary>
+    public class Hash
+    {
+        uint h = 2166136261;
+        public int Value => unchecked((int)h);
+        public void Add(int v) { unchecked { for (int i = 0; i < 4; i++) { h = (h ^ (byte)(v >> (i * 8))) * 16777619; } } }
+        public void Add(double v) => Add((int)Math.Round(v * 1024));
+        public void Add(bool v) => Add(v ? 1 : 0);
+    }
+
+    /// <summary>A saved moment of a fight.</summary>
+    public class SimState
+    {
+        internal Fighter A, B; internal Projectile[] Shots;
+        internal int Won0, Won1, Round, Tick, Stop, Time, PhaseT, Last, Winner; internal Phase Phase; internal string Reason; internal bool Ready0, Ready1;
+        public int Hash()
+        {
+            var h = new Hash();
+            foreach (var v in new[] { Won0, Won1, Round, Tick, Stop, Time, PhaseT, Last, (int)Phase, Shots.Length }) h.Add(v);
+            A.AddTo(h); B.AddTo(h);
+            foreach (var s in Shots) { h.Add(s.Owner); h.Add(s.X); h.Add(s.Y); h.Add(s.Life); }
+            return h.Value;
+        }
+    }
+
+    public class Projectile { public Projectile Copy() => (Projectile)MemberwiseClone(); public int Owner; public Move Move; public double X, Y, Vx, R; public int Life; public bool Ground; public Box Box => new Box(X - R, Y - R, X + R, Y + R); }
 
     public class Fighter
     {
@@ -47,6 +72,16 @@ namespace SquareUp
         public double HalfWidth => 24 * Char.Scale;
         internal int Toward => Face > 0 ? Pad.R : Pad.L;
         internal int Away => Face > 0 ? Pad.L : Pad.R;
+
+        internal Fighter Copy() => (Fighter)MemberwiseClone();
+        internal void AddTo(Hash h)
+        {
+            h.Add(X); h.Add(Y); h.Add(Vx); h.Add(Vy); h.Add(Push);
+            foreach (var v in new[] { Face, F, Contact, ContactF, Stun, Dur, Hp, Juggle, Combo, LandRec, ThrowSafe, (int)St, Held, BufBtn, BufT, DashReq, TapT }) h.Add(v);
+            h.Add(Low); h.Add(Knocked); h.Add(AirUsed); h.Add(CanAirJump); h.Add(CanAirDash);
+        }
+        // Snapping to a fine grid each frame keeps different processors in step online.
+        internal void Snap() { X = Sim.Grid(X); Y = Sim.Grid(Y); Vx = Sim.Grid(Vx); Vy = Sim.Grid(Vy); }
 
         internal void Set(St s) { St = s; F = 0; if (s != St.Attack) Move = null; }
 
@@ -155,6 +190,7 @@ namespace SquareUp
         public int Round, Tick, Stop, Time, PhaseT, Last = -1, Winner = -1;
         public Phase Phase;
         public string Reason = "";
+        public readonly bool[] Ready = new bool[2]; // wants a rematch
 
         public Sim(string a, string b, bool endless = false)
         {
@@ -173,6 +209,22 @@ namespace SquareUp
         void Emit(Ev t, double x = 0, double y = 0, int pow = 1, bool counter = false, int dir = 0) =>
             Events.Add(new Event { Type = t, X = x, Y = y, Pow = pow, Counter = counter, Dir = dir });
 
+        internal static double Grid(double v) => Math.Round(v * 1024) / 1024;
+
+        public SimState Save()
+        {
+            var s = new SimState { A = P[0].Copy(), B = P[1].Copy(), Shots = new Projectile[Shots.Count], Won0 = Won[0], Won1 = Won[1], Round = Round, Tick = Tick, Stop = Stop, Time = Time,
+                PhaseT = PhaseT, Last = Last, Winner = Winner, Phase = Phase, Reason = Reason, Ready0 = Ready[0], Ready1 = Ready[1] };
+            for (int i = 0; i < s.Shots.Length; i++) s.Shots[i] = Shots[i].Copy();
+            return s;
+        }
+        public void Load(SimState s)
+        {
+            P[0] = s.A.Copy(); P[1] = s.B.Copy(); Shots.Clear(); foreach (var o in s.Shots) Shots.Add(o.Copy());
+            Won[0] = s.Won0; Won[1] = s.Won1; Round = s.Round; Tick = s.Tick; Stop = s.Stop; Time = s.Time; PhaseT = s.PhaseT; Last = s.Last; Winner = s.Winner;
+            Phase = s.Phase; Reason = s.Reason; Ready[0] = s.Ready0; Ready[1] = s.Ready1;
+        }
+
         /* ---------- one frame ---------- */
         public void Step(int a, int b)
         {
@@ -181,7 +233,12 @@ namespace SquareUp
             ReadInput(P[0], live ? a : 0, frozen); ReadInput(P[1], live ? b : 0, frozen);
             if (frozen) { Stop--; return; }
             if (Phase == Phase.Intro && ++PhaseT > 80) { Phase = Phase.Fight; PhaseT = 0; Emit(Ev.Go); }
-            if (Phase == Phase.Match) return;
+            if (Phase == Phase.Match)
+            {
+                Ready[0] |= (a & Pad.Rematch) != 0; Ready[1] |= (b & Pad.Rematch) != 0;
+                if (Ready[0] && Ready[1]) { Ready[0] = Ready[1] = false; Won[0] = Won[1] = Round = 0; Winner = -1; NewRound(); }
+                return;
+            }
 
             Update(P[0], P[1]); Update(P[1], P[0]);
             Physics(P[0], P[1]); Physics(P[1], P[0]);
@@ -195,6 +252,8 @@ namespace SquareUp
             Shots.RemoveAll(s => s.Life <= 0);
             if (Phase == Phase.Fight) Contacts();
             Shots.RemoveAll(s => s.Life <= 0);
+            P[0].Snap(); P[1].Snap();
+            foreach (var s in Shots) { s.X = Grid(s.X); s.Y = Grid(s.Y); }
             if (!Endless) Rules();
         }
 
