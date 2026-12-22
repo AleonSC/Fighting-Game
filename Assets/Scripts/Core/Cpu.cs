@@ -30,6 +30,8 @@ namespace SquareUp
         void Tap(int dir, int button) { plan.Enqueue(dir | button); plan.Enqueue(dir | button); plan.Enqueue(dir); }
         // forward has to be a fresh press, timed to land just before the hit
         void Parry(int fwd, int hitIn) { Hold(0, Math.Max(1, hitIn - 3)); Hold(fwd, 4); }
+        // slip the hit, then counter
+        void Weave(int dir, int hitIn) { Hold(0, Math.Max(0, hitIn - 6)); Hold(Pad.Weave | dir, 2); Hold(0, 9); Tap(0, Pad.Heavy); }
         int Next() => plan.Count > 0 ? plan.Dequeue() : 0;
 
         public int Think(Sim s, int i)
@@ -80,6 +82,7 @@ namespace SquareUp
             bool swinging = mv != null && v.St == St.Attack;
             int hitIn = swinging ? mv.Startup - v.F - react : 0; // only slow moves leave time to react
             if (me.Free && hitIn > 1 && hitIn < 12 && mv.Grab == 0 && mv.Shot == null && gap < 210 && Yes(parry)) { Parry(fwd, hitIn); return Next(); }
+            if (me.Free && hitIn > 1 && hitIn < 12 && mv.Shot == null && gap < 210 && Yes(parry * 0.6)) { Weave(mv.Guard == Guard.Low || mv.Grab > 0 ? Pad.U : Pad.D, hitIn); return Next(); }
             if (me.Free && swinging && v.F < mv.Startup && gap < 210 && Yes(block * 0.12)) { Tap(back, Pad.Dash); return Next(); }
             if (me.St == St.Block || (swinging && v.F < mv.Startup + mv.Active && gap < 210))
             {

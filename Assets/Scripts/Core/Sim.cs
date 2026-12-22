@@ -3,7 +3,7 @@ using System.Collections.Generic;
 
 namespace SquareUp
 {
-    public enum St { Idle, WalkF, WalkB, Crouch, PreJump, Jump, Dash, BackDash, AirDash, Attack, Hit, Block, Parry, Air, Down, Wake, Land, Throwing, Thrown, Win }
+    public enum St { Idle, WalkF, WalkB, Crouch, PreJump, Jump, Dash, BackDash, AirDash, Weave, Attack, Hit, Block, Parry, Air, Down, Wake, Land, Throwing, Thrown, Win }
     public enum Part { None, Startup, Active, Recovery }
     public enum Phase { Intro, Fight, Over, Match }
     public enum Ev { Swing, Hit, Block, Parry, Armor, Shoot, Stomp, Clash, Tech, Grab, Jump, AirJump, Dash, Land, Thud, Go, Ko, Match }
@@ -23,7 +23,7 @@ namespace SquareUp
         public readonly List<Box> Hurt = new List<Box>(5);
         public Box? Hit, Grab;
         public Box Push;
-        public bool Invulnerable, Armored, Parrying;
+        public bool Invulnerable, Armored, Parrying, Weaving;
     }
 
     /// <summary>FNV-1a. Positions count to 1/1024 px.</summary>
@@ -66,6 +66,7 @@ namespace SquareUp
         public int Held, PrevHeld;
         // input buffer and double tap
         internal int BufBtn, BufDirs, BufT, TapDir, TapT, DashReq, DashT;
+        internal int WeaveReq, WeaveT; internal bool UpUsed; // UpUsed: this press of up was a weave, so it can't also jump
         internal int ParryT, ParryDir, ParryWait; // frames left in the window, the way it faces, frames until another can open
 
         public bool Airborne => Y > 0 || St == St.Jump || St == St.AirDash || St == St.Air;
@@ -81,8 +82,8 @@ namespace SquareUp
         internal void AddTo(Hash h)
         {
             h.Add(X); h.Add(Y); h.Add(Vx); h.Add(Vy); h.Add(Push);
-            foreach (var v in new[] { Face, F, Contact, ContactF, Stun, Dur, Hp, Juggle, Combo, LandRec, ThrowSafe, (int)St, Held, BufBtn, BufT, DashReq, TapT, ParryT, ParryDir, ParryWait }) h.Add(v);
-            h.Add(Low); h.Add(Knocked); h.Add(AirUsed); h.Add(CanAirJump); h.Add(CanAirDash);
+            foreach (var v in new[] { Face, F, Contact, ContactF, Stun, Dur, Hp, Juggle, Combo, LandRec, ThrowSafe, (int)St, Held, BufBtn, BufT, DashReq, TapT, ParryT, ParryDir, ParryWait, WeaveReq, WeaveT }) h.Add(v);
+            h.Add(Low); h.Add(Knocked); h.Add(AirUsed); h.Add(CanAirJump); h.Add(CanAirDash); h.Add(UpUsed);
         }
         // Snapping to a fine grid each frame keeps different processors in step online.
         internal void Snap() { X = Sim.Grid(X); Y = Sim.Grid(Y); Vx = Sim.Grid(Vx); Vy = Sim.Grid(Vy); }
@@ -95,6 +96,9 @@ namespace SquareUp
         public bool Armored => St == St.Attack && !ArmorUsed && In(Move.Armor, F);
         /// <summary>The start of every dash passes through strikes, projectiles and throws. The end does not.</summary>
         public bool Dodging => (St == St.Dash && F <= Sim.DashDodge) || (St == St.BackDash && F <= Sim.BackDodge) || (St == St.AirDash && F <= Sim.AirDodge);
+        public bool Weaving => St == St.Weave && F <= Sim.WeaveDodge;
+        /// <summary>A duck (Low) goes under everything but lows and throws. A hop clears only those two.</summary>
+        public bool Evades(Guard g) => Weaving && Low != (g == Guard.Low || g == Guard.Throw);
         public bool Invulnerable =>
             St == St.Down || St == St.Wake || St == St.Thrown || St == St.Throwing || St == St.Win ||
             Dodging || (St == St.Air && (!Knocked || Juggle >= 3)) || (St == St.Attack && In(Move.Invuln, F));
@@ -124,6 +128,13 @@ namespace SquareUp
                 case St.PreJump: return Pose.Mix(Pose.Idle, Pose.Crouch, 0.6);
                 case St.Land: return Pose.Mix(Pose.Crouch, Pose.Idle, Dur > 4 ? Math.Max(0, f / Dur - 0.2) : 0.4);
                 case St.Jump: return Pose.Jump;
+                case St.Weave:
+                {
+                    double t = Math.Min(1, f / Sim.WeaveTotal);
+                    if (!Low) return Pose.Mix(Pose.Idle, Pose.Hop, Math.Min(1, 1.25 * Math.Sin(t * Math.PI)));
+                    // under and round: lean back, roll through to the front, come up
+                    return Pose.Mix(Pose.Idle, Pose.Mix(Pose.DuckBack, Pose.DuckFront, Math.Max(0, Math.Min(1, (t - 0.15) / 0.6))), Math.Min(1, Math.Min(f / 3, (1 - t) * 4)));
+                }
                 case St.Dash: return Pose.Dash;
                 case St.BackDash: return Pose.BackDash;
                 case St.AirDash: return Vx * Face > 0 ? Pose.AirDash : Pose.Jump;
@@ -149,13 +160,13 @@ namespace SquareUp
         public Boxes GetBoxes()
         {
             var q = GetPose();
-            bool low = St == St.Crouch || St == St.PreJump || St == St.Land || (Low && (St == St.Block || St == St.Hit)) || (St == St.Attack && Move.Low);
-            var o = new Boxes { Push = World(-24, 0, 24, low ? 96 : 140), Invulnerable = Invulnerable, Armored = Armored, Parrying = Parrying };
+            bool low = St == St.Crouch || St == St.PreJump || St == St.Land || (Low && (St == St.Block || St == St.Hit || St == St.Weave)) || (St == St.Attack && Move.Low);
+            var o = new Boxes { Push = World(-24, 0, 24, low ? 96 : 140), Invulnerable = Invulnerable, Armored = Armored, Parrying = Parrying, Weaving = Weaving };
             if (St == St.Down || St == St.Wake) o.Push.Y1 = Y + 30;
             double hx = q[0], hy = q[1], cx = q[2], cy = q[3];
             o.Hurt.Add(World(q[4] - 22, q[5] - 22, q[4] + 22, q[5] + 24));
             o.Hurt.Add(World(Math.Min(hx, cx) - 20, Math.Min(hy, cy) - 6, Math.Max(hx, cx) + 20, Math.Max(hy, cy) + 12));
-            o.Hurt.Add(World(hx - 24, Airborne ? Math.Min(Math.Min(q[11], q[13]), hy - 10) : 0, hx + 26, hy));
+            o.Hurt.Add(World(hx - 24, Airborne || (St == St.Weave && !Low) ? Math.Min(Math.Min(q[11], q[13]), hy - 10) : 0, hx + 26, hy));
             if (St != St.Attack) return o;
 
             // The striking limb is vulnerable along its length, but not its last 12 px.
@@ -186,6 +197,7 @@ namespace SquareUp
         const int BufferFrames = 6;
         public const int DashDodge = 9, BackDodge = 7, AirDodge = 8; // invulnerable frames
         const int DashTotal = 16, BackTotal = 22, AirTotal = 14;
+        public const int WeaveDodge = 14, WeaveTotal = 20, WeaveAttack = 8; // can attack after frame 8, which ends the dodge
         public const int ParryWindow = 6, ParryLock = 20; // a tap parries for 6 frames, and mashing won't open another for 20
         const double JumpSpeed = 15, AirJumpSpeed = 11;
 
@@ -305,6 +317,12 @@ namespace SquareUp
             if (p.TapT > 0) p.TapT--;
             if (p.DashReq != 0 && !frozen && p.DashT-- <= 0) p.DashReq = 0;
             if ((i & ~p.PrevHeld & Pad.Dash) != 0) { p.DashReq = d != 0 ? d : p.Away; p.DashT = BufferFrames; } // no direction: dodge away
+            // weave: down or up with the button held, in either order
+            if ((i & Pad.U) == 0) p.UpUsed = false;
+            if (p.WeaveReq != 0 && !frozen && p.WeaveT-- <= 0) p.WeaveReq = 0;
+            int lean = (i & Pad.Weave) != 0 ? i & 12 : 0;
+            if (lean != 0 && lean != ((p.PrevHeld & Pad.Weave) != 0 ? p.PrevHeld & 12 : 0)) { p.WeaveReq = lean; p.WeaveT = BufferFrames; }
+            if (lean == Pad.U) p.UpUsed = true;
             // a fresh tap toward the opponent opens the parry window
             if (!frozen) { if (p.ParryT > 0) p.ParryT--; if (p.ParryWait > 0) p.ParryWait--; }
             if (d == p.Toward && d != (p.PrevHeld & 3) && (i & Pad.D) == 0 && p.ParryWait == 0) { p.ParryT = ParryWindow; p.ParryDir = d; p.ParryWait = ParryLock; }
@@ -356,7 +374,8 @@ namespace SquareUp
             }
             if (UseBuffer(p)) return;
             int i = p.Held; var c = p.Char;
-            if ((i & Pad.U) != 0) { p.Set(St.PreJump); p.F = 1; return; }
+            if (p.WeaveReq != 0) { StartWeave(p); return; }
+            if ((i & Pad.U) != 0 && !p.UpUsed) { p.Set(St.PreJump); p.F = 1; return; }
             if (p.DashReq != 0)
             {
                 bool f = p.DashReq == p.Toward;
@@ -372,6 +391,12 @@ namespace SquareUp
             if (p.St != next) p.Set(next);
         }
 
+        void StartWeave(Fighter p)
+        {
+            p.Set(St.Weave); p.F = 1; p.Low = p.WeaveReq == Pad.D; p.WeaveReq = 0; p.Vx = 0;
+            Emit(Ev.Dash, p.X);
+        }
+
         void ToNeutral(Fighter p, Fighter o) { p.Set(St.Idle); Neutral(p, o); }
 
         void Update(Fighter p, Fighter o)
@@ -383,9 +408,15 @@ namespace SquareUp
                 case St.Idle: case St.WalkF: case St.WalkB: case St.Crouch: Neutral(p, o); break;
                 case St.Parry: // free to act at once: this only holds the pose until you do
                     p.Vx = 0;
-                    if (p.F > 10 || p.Held != 0 || p.BufT > 0 || p.DashReq != 0 || Phase != Phase.Fight) ToNeutral(p, o);
+                    if (p.F > 10 || p.Held != 0 || p.BufT > 0 || p.DashReq != 0 || p.WeaveReq != 0 || Phase != Phase.Fight) ToNeutral(p, o);
+                    break;
+                case St.Weave:
+                    p.Vx = 0;
+                    if (p.F > WeaveAttack && UseBuffer(p)) break;
+                    if (p.F > WeaveTotal) ToNeutral(p, o);
                     break;
                 case St.PreJump:
+                    if (p.WeaveReq != 0) { StartWeave(p); break; } // up came just before the button
                     if (p.F > 4)
                     {
                         int d = p.Held & 3;
@@ -629,13 +660,13 @@ namespace SquareUp
             for (int i = 0; i < 2; i++)
             {
                 Fighter a = P[i], d = P[1 - i];
-                if (a.St != St.Attack || a.Contact > 0 || B[1 - i].Invulnerable || !B[i].Hit.HasValue) continue;
+                if (a.St != St.Attack || a.Contact > 0 || B[1 - i].Invulnerable || d.Evades(a.Move.Guard) || !B[i].Hit.HasValue) continue;
                 var c = new Contact { A = a, D = d, M = a.Move, Dir = d.X == a.X ? a.Face : d.X > a.X ? 1 : -1, Melee = true };
                 if (Meet(B[i].Hit.Value, B[1 - i].Hurt, ref c)) todo.Add(c);
             }
             foreach (var s in Shots)
             {
-                if (B[1 - s.Owner].Invulnerable) continue;
+                if (B[1 - s.Owner].Invulnerable || P[1 - s.Owner].Evades(s.Move.Guard)) continue;
                 var c = new Contact { A = P[s.Owner], D = P[1 - s.Owner], M = s.Move, Dir = Math.Sign(s.Vx) };
                 if (Meet(s.Box, B[1 - s.Owner].Hurt, ref c)) { s.Life = 0; todo.Add(c); }
             }
@@ -655,7 +686,7 @@ namespace SquareUp
         bool Grabs(int i, Boxes[] B)
         {
             Fighter a = P[i], d = P[1 - i];
-            return B[i].Grab.HasValue && a.Contact == 0 && !B[1 - i].Invulnerable && !d.Airborne && d.St != St.PreJump && d.St != St.Hit && d.St != St.Block
+            return B[i].Grab.HasValue && a.Contact == 0 && !B[1 - i].Invulnerable && !d.Evades(Guard.Throw) && !d.Airborne && d.St != St.PreJump && d.St != St.Hit && d.St != St.Block
                 && d.ThrowSafe == 0 && B[i].Grab.Value.Overlaps(B[1 - i].Push);
         }
     }

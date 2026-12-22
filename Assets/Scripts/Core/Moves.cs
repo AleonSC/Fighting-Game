@@ -7,6 +7,7 @@ namespace SquareUp
     {
         public const int L = 1, R = 2, U = 4, D = 8, Light = 16, Heavy = 32, Special = 64, Throw = 128, Dash = 256;
         public const int Rematch = 512; // online only: asks for another match
+        public const int Weave = 1024; // hold, then down to duck or up to hop
         public const int Buttons = Light | Heavy | Special | Throw;
     }
 
@@ -26,6 +27,9 @@ namespace SquareUp
             Jump    = { 0,88, 4,130, 10,162, 36,138, -18,118, 20,40, -14,28 },
             Block   = { -6,78, -6,124, -4,156, 26,152, 24,130, 22,0, -28,0 },
             BlockLow = { -8,42, -2,82, 2,110, 30,108, 28,88, 26,0, -28,0 },
+            DuckBack = { -8,38, -14,66, -22,82, 14,84, 4,72, 26,0, -28,0 },
+            DuckFront = { 4,36, 24,60, 42,74, 58,80, 34,66, 28,0, -28,0 },
+            Hop     = { 0,122, 8,166, 18,196, 42,172, -20,166, 26,76, -12,70 },
             Parry   = { 8,78, 14,124, 20,158, 62,150, -10,106, 34,0, -28,0 },
             Hit     = { -4,80, -16,122, -26,150, 10,108, -34,100, 22,0, -26,0 },
             HitLow  = { -8,42, -10,80, -18,106, 16,70, -34,66, 26,0, -28,0 },
@@ -114,7 +118,7 @@ namespace SquareUp
         public static readonly int RulesHash = HashRules();
         static int HashRules()
         {
-            var h = new Hash(); h.Add(2); // bump this when the rules in Sim change
+            var h = new Hash(); h.Add(3); // bump this when the rules in Sim change
             foreach (var c in All)
             {
                 h.Add(c.Hp); h.Add(c.Scale); h.Add(c.Walk); h.Add(c.Back); h.Add(c.Jump); h.Add(c.Dash);

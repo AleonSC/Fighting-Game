@@ -12,14 +12,14 @@ namespace SquareUp
         {
             { Key.A, Pad.L }, { Key.D, Pad.R }, { Key.W, Pad.U }, { Key.S, Pad.D },
             { Key.F, Pad.Light }, { Key.G, Pad.Heavy }, { Key.H, Pad.Special }, { Key.T, Pad.Throw },
-            { Key.LeftShift, Pad.Dash }, { Key.Space, Pad.Dash },
+            { Key.LeftShift, Pad.Dash }, { Key.Space, Pad.Dash }, { Key.Q, Pad.Weave },
         };
         static readonly Dictionary<Key, int> P2 = new Dictionary<Key, int>
         {
             { Key.LeftArrow, Pad.L }, { Key.RightArrow, Pad.R }, { Key.UpArrow, Pad.U }, { Key.DownArrow, Pad.D },
             { Key.Comma, Pad.Light }, { Key.Period, Pad.Heavy }, { Key.Slash, Pad.Special }, { Key.Semicolon, Pad.Throw },
             { Key.Numpad1, Pad.Light }, { Key.Numpad2, Pad.Heavy }, { Key.Numpad3, Pad.Special }, { Key.Numpad5, Pad.Throw },
-            { Key.RightShift, Pad.Dash }, { Key.Numpad0, Pad.Dash },
+            { Key.RightShift, Pad.Dash }, { Key.Numpad0, Pad.Dash }, { Key.RightCtrl, Pad.Weave }, { Key.Numpad4, Pad.Weave },
         };
         static readonly Dictionary<Key, int> SoloExtra = new Dictionary<Key, int>
         {
@@ -46,7 +46,7 @@ namespace SquareUp
             void B(ButtonControl b, int bit) { if (b.isPressed) h |= bit; if (b.wasPressedThisFrame) f |= bit; }
             B(p.dpad.left, Pad.L); B(p.dpad.right, Pad.R); B(p.dpad.up, Pad.U); B(p.dpad.down, Pad.D);
             B(p.buttonWest, Pad.Light); B(p.buttonNorth, Pad.Heavy); B(p.rightShoulder, Pad.Heavy);
-            B(p.buttonEast, Pad.Special); B(p.rightTrigger, Pad.Dash); B(p.buttonSouth, Pad.Throw); B(p.leftShoulder, Pad.Throw);
+            B(p.buttonEast, Pad.Special); B(p.rightTrigger, Pad.Dash); B(p.leftTrigger, Pad.Weave); B(p.buttonSouth, Pad.Throw); B(p.leftShoulder, Pad.Throw);
             var s = p.leftStick.ReadValue();
             if (s.x < -0.45f) h |= Pad.L; if (s.x > 0.45f) h |= Pad.R; if (s.y > 0.5f) h |= Pad.U; if (s.y < -0.5f) h |= Pad.D;
             held |= h; fresh |= f;

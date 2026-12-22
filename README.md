@@ -9,11 +9,13 @@ A 1v1 fighting game in Unity: simple shapes, exact hitboxes.
 | Move, jump, crouch | WASD | Arrows | Stick or d-pad |
 | Light, heavy, special, throw | F, G, H, T | `,` `.` `/` `;` (or numpad 1, 2, 3, 5) | X, Y, B, A |
 | Dash | Left Shift or Space | Right Shift or numpad 0 | Right trigger |
+| Weave (hold, then up or down) | Q | Right Ctrl or numpad 4 | Left trigger |
 
 Against the CPU and in training you can also move with the arrows and attack with J, K, L, I. P pauses, B shows hitboxes, M mutes. In training: N steps one frame, R resets, V changes the dummy.
 
 - **Block:** hold away. Add down for lows; stand for jumps and overheads.
 - **Parry:** tap toward your opponent up to 6 frames before a hit lands. You take nothing and can act at once while they finish the move. It stops strikes and projectiles, not throws, only works on the ground, and mashing won't work: one try every 20 frames.
+- **Weave:** hold weave and press down to duck under highs, mids and projectiles, or up to hop over lows, ground waves and throws. The dodge lasts 14 of its 20 frames. You can attack out of it after frame 8, but that ends the dodge. Guess wrong and you get hit.
 - **Dash:** press dash with a direction (none = away), or double tap. The start can't be hit, so it doubles as a dodge. Works once per jump in mid-air.
 - **Double jump:** press up again in the air.
 - **Escape a throw:** press throw.

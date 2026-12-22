@@ -28,6 +28,7 @@ namespace SquareUp
             switch (s)
             {
                 case St.Hit: case St.Block: case St.Parry: return 0.9;
+                case St.Weave: return 0.7;
                 case St.Down: return 0.5;
                 case St.Air: case St.Land: case St.Dash: case St.BackDash: case St.AirDash: case St.Thrown: case St.Throwing: return 0.55;
                 case St.Jump: case St.PreJump: return 0.45;

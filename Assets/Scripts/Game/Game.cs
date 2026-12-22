@@ -203,7 +203,7 @@ namespace SquareUp
             if (p.Free) return Cell.Free;
             if (p.St == St.Attack) return p.Part == Part.Startup ? Cell.Startup : p.Part == Part.Active ? Cell.Active : Cell.Recovery;
             if (p.St == St.Hit || p.St == St.Block || p.St == St.Thrown || (p.St == St.Air && !p.Invulnerable)) return Cell.Stun;
-            return p.Invulnerable ? Cell.Safe : Cell.Move;
+            return p.Invulnerable || p.Weaving ? Cell.Safe : Cell.Move;
         }
         void Measure()
         {
@@ -273,9 +273,9 @@ namespace SquareUp
             float cw = (W - 32) / MeterLen;
             for (int r = 0; r < 2; r++) for (int j = 0; j < MeterLen; j++) g.Rect(16 + j * cw, View.Floor + 14 + r * 19, cw - 1.5f, 16, CellColor[j < meter[r].Count ? (int)meter[r][j] : 0]);
         }
-        static readonly string[] Legend = { "Hit", "Hurt", "Throw", "Push", "Parry", "Invulnerable" };
-        static readonly float[] LegendX = { 0, 48, 104, 170, 228, 288 };
-        static readonly Color32[] LegendColor = { Ink.HitBox, Ink.HurtBox, Ink.ThrowBox, Ink.PushBox, Ink.ParryBox, Ink.White };
+        static readonly string[] Legend = { "Hit", "Hurt", "Throw", "Push", "Parry", "Weave", "Invulnerable" };
+        static readonly float[] LegendX = { 0, 48, 104, 170, 228, 288, 354 };
+        static readonly Color32[] LegendColor = { Ink.HitBox, Ink.HurtBox, Ink.ThrowBox, Ink.PushBox, Ink.ParryBox, Ink.WeaveBox, Ink.White };
 
         /* ---------- text and buttons ----------
          * IMGUI only paints here. Clicks and focus are handled in Navigate() through the Input System. */
@@ -445,7 +445,7 @@ namespace SquareUp
         void Panel()
         {
             Fill(0, 0, W, H, Ink.Fade(Ink.Dark, 0.8f));
-            float pw = card == Card.Moves ? 760 : 640, ph = card == Card.Moves ? 520 : card == Card.Pause ? 390 : 200, x = (W - pw) / 2, y = (H - ph) / 2;
+            float pw = card == Card.Moves ? 760 : 640, ph = card == Card.Moves ? 520 : card == Card.Pause ? 440 : 200, x = (W - pw) / 2, y = (H - ph) / 2;
             Fill(x, y, pw, ph, Ink.Paper, 10); x += 26;
             Color ink = Ink.Dark;
             if (card == Card.Moves) { MoveList(x, y, pw - 52); return; }
@@ -466,12 +466,12 @@ namespace SquareUp
                 Add("restart", "Rematch", 110, Begin); Add("menu", "Change fighters", 160, ToMenu); return;
             }
             string[] lines = mode == Mode.Two
-                ? new[] { "P1: WASD to move, F light, G heavy, H special, T throw, Left Shift dash", "P2: arrows to move, then , light, . heavy, / special, ; throw", "P2: Right Shift dash. Numpad 1, 2, 3, 5, 0 also work" }
-                : new[] { "WASD or arrows to move", "F light, G heavy, H special, T throw (or J, K, L, I)", "Space or Shift to dash", "Gamepad: X light, Y heavy, B special, A throw, right trigger dash" };
+                ? new[] { "P1: WASD, F light, G heavy, H special, T throw, Left Shift dash, Q weave", "P2: arrows to move, then , light, . heavy, / special, ; throw", "P2: Right Shift dash, Right Ctrl weave. Numpad 1, 2, 3, 5, 0, 4 also work" }
+                : new[] { "WASD or arrows to move", "F light, G heavy, H special, T throw (or J, K, L, I)", "Space or Shift to dash, hold Q to weave", "Gamepad: X light, Y heavy, B special, A throw, RT dash, LT weave" };
             float ly = y + 84;
             foreach (var s in lines) { Label(s, x, ly, 17, ink); ly += 25; }
             ly += 12;
-            foreach (var s in new[] { "Hold away to block. Add down to block lows.", "Tap toward just before a hit lands to parry it, then hit back.", "Dash to dodge, on the ground or in the air. Its start can't be hit.", "Press up again in the air to double jump.", "Press throw to escape a throw.", "Lights cancel into heavies, heavies into specials." }) { Label(s, x, ly, 17, ink); ly += 25; }
+            foreach (var s in new[] { "Hold away to block. Add down to block lows.", "Tap toward just before a hit lands to parry it, then hit back.", "Dash to dodge, on the ground or in the air. Its start can't be hit.", "Hold weave and press down to duck a hit, or up to hop over lows and throws.", "Press up again in the air to double jump.", "Press throw to escape a throw.", "Lights cancel into heavies, heavies into specials." }) { Label(s, x, ly, 17, ink); ly += 25; }
             if (mode == Mode.Online) { Label("The match keeps going while this is open.", x + 250, y + 42, 15, ink); Add("resume", "Resume", 100, Resume); Add("menu", "Leave match", 130, ToMenu); return; }
             Add("resume", "Resume", 100, Resume); Add("moves", "Moves", 90, () => { moveTab = pick[0]; card = Card.Moves; }); Add("restart", "Restart", 100, Begin); Add("menu", "Change fighters", 160, ToMenu);
         }

@@ -188,12 +188,60 @@ namespace SquareUp
             Assert.That(n, Is.InRange(3, 80));
         }
 
+        // The defender starts weaving so the hit lands on the given frame of the weave.
+        static Sim Weave(string who, string id, int dir, int frame, double gap = 60)
+        {
+            var s = Arena(who, "dot", gap); int hit = s.Chars[0].Moves[id].Startup, start = Math.Max(0, frame - hit) + 1, press = start + hit - frame;
+            for (int i = 1; i < start + hit; i++) s.Step(i == start ? Keys[id] : 0, i >= press ? Pad.Weave | dir : 0);
+            return s;
+        }
+
+        [Test] public void DuckingAvoidsAllButLows([Values("5L", "5H", "6H", "4H", "2L", "2H")] string id)
+        {
+            bool low = id[0] == '2'; Assert.AreEqual(low, Did(Weave("dot", id, Pad.D, 5), Ev.Hit)); Assert.AreEqual(!low, Did(Weave("dot", id, Pad.U, 5), Ev.Hit), "hopping is the reverse");
+        }
+
+        [TestCase(1, false)] [TestCase(14, false)] [TestCase(20, true)]
+        public void WeaveOnlyProtectsAtTheStart(int frame, bool hit) => Assert.AreEqual(hit, Did(Weave("dot", "5L", Pad.D, frame), Ev.Hit));
+
+        [Test] public void WeaveProtectionLastsFourteenFrames([Values(Pad.U, Pad.D)] int dir)
+        {
+            var s = Arena("dot", "dot", 400);
+            for (int f = 1; f <= 20; f++) { s.Step(Pad.Weave | dir, 0); Assert.AreEqual(St.Weave, s.P[0].St); Assert.AreEqual(f <= 14, s.P[0].Evades(dir == Pad.D ? Guard.Mid : Guard.Low), "frame " + f); }
+            s.Step(0, 0); Assert.IsTrue(s.P[0].Free);
+        }
+
+        [Test] public void ThrowsCatchDucksButNotHops([Values(Pad.U, Pad.D)] int dir)
+        {
+            var s = Arena("dot", "dot", 50); s.Step(Pad.Throw, Pad.Weave | dir); bool caught = false; for (int i = 0; i < 8; i++) { s.Step(0, Pad.Weave | dir); caught |= s.P[1].St == St.Thrown; }
+            Assert.AreEqual(dir == Pad.D, caught);
+        }
+
+        [Test] public void DuckGoesUnderProjectilesAndHopClearsStomp()
+        {
+            var s = Arena("dot", "dot", 300); s.Step(Pad.Special, 0); Until(s, z => z.Shots.Count > 0 && z.P[1].X - z.Shots[0].X < 60); Run(s, 40, 0, Pad.Weave | Pad.D); Assert.AreEqual(1000, s.P[1].Hp);
+            s = Arena("brick", "dot", 300); s.Step(Keys["2S"], 0); Until(s, z => z.Shots.Count > 0 && z.P[1].X - z.Shots[0].X < 60); Run(s, 40, 0, Pad.Weave | Pad.U); Assert.AreEqual(1000, s.P[1].Hp);
+        }
+
+        [Test] public void OnePressOneWeaveAndNoJump()
+        {
+            var s = Arena("dot", "dot", 400); int weaves = 0; for (int i = 0; i < 80; i++) { s.Step(Pad.Weave | Pad.U, 0); if (s.P[0].St == St.Weave && s.P[0].F == 1) weaves++; Assert.IsFalse(s.P[0].Airborne); }
+            Assert.AreEqual(1, weaves); Run(s, 10, Pad.U); Assert.IsFalse(s.P[0].Airborne, "letting go of the trigger first"); s.Step(0, 0); Run(s, 8, Pad.U); Assert.IsTrue(s.P[0].Airborne);
+            s = Arena("dot", "dot", 400); s.Step(Pad.U, 0); s.Step(Pad.U | Pad.Weave, 0); Assert.AreEqual(St.Weave, s.P[0].St, "stick just before trigger");
+        }
+
+        [Test] public void CounterOutOfADuck()
+        {
+            var s = Arena("dot", "dot", 60); s.Step(Pad.Heavy, 0); Run(s, 5); s.Step(0, Pad.Weave | Pad.D); Run(s, 6); s.Step(0, Pad.Heavy); Assert.Greater(Until(s, z => Did(z, Ev.Hit), 0, 0, 20), 0);
+            Assert.AreEqual(1000, s.P[1].Hp); Assert.Less(s.P[0].Hp, 1000);
+        }
+
         [Test] public void MirroredInputsStayMirrored()
         {
             var s = Arena("vee", "vee", 260); var r = Rnd(7); int k = 0;
             for (int i = 0; i < 3000; i++)
             {
-                if (i % 5 == 0) k = (int)(r() * 512);
+                if (i % 5 == 0) k = (int)(r() * 512) | (r() < 0.3 ? Pad.Weave : 0);
                 s.Step(k, (k & ~3) | ((k & 1) << 1) | ((k & 2) >> 1));
                 Assert.AreEqual(0, s.P[0].X + s.P[1].X, 1e-6, "frame " + i); Assert.AreEqual(s.P[0].Hp, s.P[1].Hp);
             }

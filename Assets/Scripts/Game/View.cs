@@ -8,7 +8,7 @@ namespace SquareUp
         static Color32 Hex(int v) => new Color32((byte)(v >> 16), (byte)(v >> 8), (byte)v, 255);
         public static readonly Color32 Dark = Hex(0x2b0d2e), Plum = Hex(0x4a1a4f), PlumLit = Hex(0x642a6a), Board = Hex(0x592260), Sun = Hex(0xffc21a), SunPale = Hex(0xffe48a), Paper = Hex(0xfff8e0), White = Hex(0xffffff),
             HillFar = Hex(0xffae14), HillNear = Hex(0xff9414), Fence = Hex(0xe8740c), Lab = Hex(0x1c0a20), Grid = Hex(0x40204a), Alarm = Hex(0xff3b1f),
-            HitBox = Hex(0xff2f2f), HurtBox = Hex(0x3fe08f), ThrowBox = Hex(0xc65cff), PushBox = Hex(0xffd54a), ArmorBox = Hex(0xff9d2e), ParryBox = Hex(0x4cc9ff);
+            HitBox = Hex(0xff2f2f), HurtBox = Hex(0x3fe08f), ThrowBox = Hex(0xc65cff), PushBox = Hex(0xffd54a), ArmorBox = Hex(0xff9d2e), ParryBox = Hex(0x4cc9ff), WeaveBox = Hex(0xff8ad8);
         public static readonly Color32[] Main = { Hex(0x1746e0), Hex(0xcf1150) }, Deep = { Hex(0x0c2c9c), Hex(0x8a0a3a) }, Light = { Hex(0x5f8bff), Hex(0xff5c8f) };
         public static Color32 Fade(Color32 c, float a) { c.a = (byte)(a * 255); return c; }
     }
@@ -77,7 +77,7 @@ namespace SquareUp
                 now.Pose[i] = q; now.X[i] = m.X; now.Y[i] = m.Y; now.Turn[i] = m.Turn; now.Wind[i] = m.Wind; now.Lift[i] = m.Lift;
                 if (was.Pose[i] == null || Mathf.Abs(was.X[i] - m.X) > 120) { was.Pose[i] = q; was.X[i] = m.X; was.Y[i] = m.Y; was.Turn[i] = m.Turn; was.Wind[i] = m.Wind; was.Lift[i] = m.Lift; }
 
-                if (p.Dodging && p.F % 2 == 1 && s.Stop == 0) ghosts.Add(new Ghost { Q = q, X = m.X, Y = m.Y, Turn = m.Turn, Side = i, Shape = p.Char.Shape, K = k });
+                if ((p.Dodging || p.Weaving) && p.F % 2 == 1 && s.Stop == 0) ghosts.Add(new Ghost { Q = q, X = m.X, Y = m.Y, Turn = m.Turn, Side = i, Shape = p.Char.Shape, K = k });
 
                 var t = trail[i];
                 if (p.St == St.Attack && p.Move.Grab == 0 && p.Move.Shot == null && p.F >= p.Move.Startup - 2 && p.F <= p.Move.Startup + p.Move.Active)
@@ -262,7 +262,7 @@ namespace SquareUp
             foreach (var b in B)
             {
                 One(b.Push, Ink.PushBox, 0);
-                foreach (var h in b.Hurt) One(h, b.Invulnerable ? Ink.White : b.Armored ? Ink.ArmorBox : b.Parrying ? Ink.ParryBox : Ink.HurtBox, b.Invulnerable ? 0.06f : 0.19f);
+                foreach (var h in b.Hurt) One(h, b.Invulnerable ? Ink.White : b.Armored ? Ink.ArmorBox : b.Parrying ? Ink.ParryBox : b.Weaving ? Ink.WeaveBox : Ink.HurtBox, b.Invulnerable ? 0.06f : 0.19f);
             }
             foreach (var b in B) { if (b.Hit.HasValue) One(b.Hit.Value, Ink.HitBox, 0.5f); if (b.Grab.HasValue) One(b.Grab.Value, Ink.ThrowBox, 0.45f); }
             foreach (var o in s.Shots) One(o.Box, Ink.HitBox, 0.4f);

@@ -50,7 +50,7 @@ namespace SquareUp
         static Func<int, int, int> Mash()
         {
             var r = new[] { new Random(1), new Random(2) }; var held = new int[2];
-            return (who, t) => { if (r[who].Next(6) == 0) held[who] = r[who].Next(512); return held[who]; };
+            return (who, t) => { if (r[who].Next(6) == 0) held[who] = r[who].Next(512) | (r[who].Next(3) == 0 ? Pad.Weave : 0); return held[who]; };
         }
 
         [TestCase(0.0, 0.0, 0.0)] [TestCase(0.03, 0.01, 0.02)] [TestCase(0.08, 0.04, 0.15)] [TestCase(0.2, 0.05, 0.1)]
