@@ -23,7 +23,8 @@ Against the CPU and in training you can also move with the arrows and attack wit
 - **Combo:** light, heavy, special, pressing each as the last one connects.
 
 - **Counters and teleport:** you build up to 3 counters over time, faster by hitting and blocking. Tap weave on its own up to 12 frames before a hit, throw or projectile lands to spend one and reappear behind your opponent. Mistimed taps cost nothing, but you can't try again for half a second.
-- **Recover:** knocked down, press any attack within 10 frames to get straight up, holding a direction to roll. Launched, press one after 18 frames in the air to flip out.
+- **Juggle:** the uppercut (away + heavy) launches. Hold up as it hits to jump after them, then chain lights into a heavy in the air, or double jump or air dash to keep going. You can also hit them as they fall. Each hit lifts less, and after 6 they can't be hit until they land.
+- **Recover:** knocked down, press any attack within 10 frames to get straight up, holding a direction to roll. Launched, press one once 24 frames have passed without being hit to flip out.
 - **Clash:** equal strikes landing within 3 frames of each other cancel out. Press again: special beats heavy, heavy beats light, equal clashes again. Press nothing and you can block instead.
 - **Reading attacks:** the fist or foot about to hit glows. White: block either way. Green: crouch. Orange: stand. Purple: can't be blocked.
 

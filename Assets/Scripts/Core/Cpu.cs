@@ -68,20 +68,26 @@ namespace SquareUp
                     decided = key; plan.Clear();
                     if (me.Contact == 2 && Yes(confirm))
                     {
-                        if (me.Move.Cancel.Contains("H")) Tap(0, Pad.Heavy);
+                        if (me.Move.Id == "4H" && Yes(0.6)) Hold(Pad.U, 8);
+                        else if (me.Move.Air && Yes(0.6)) Tap(0, Pad.Light);
+                        else if (me.Move.Cancel.Contains("H")) Tap(0, Pad.Heavy);
                         else if (me.Move.Cancel != "") Tap(me.Move.Id == "4H" && id == "dot" ? Pad.D : 0, Pad.Special);
                     }
                 }
             }
             if (plan.Count > 0) return plan.Dequeue();
             if (!me.Free && me.St != St.Jump && me.St != St.Block) return 0;
+            bool juggling = o.St == St.Air && !o.Invulnerable && me.St != St.Block;
             if (me.St == St.Jump)
             {
-                if (!me.AirUsed && me.Vy < -3 && gap < 130 && me.Y > 25) Tap(0, Pad.Heavy);
+                if (juggling && !me.AirUsed) { if (gap < 80 && o.Y - me.Y < 30 && o.Y - me.Y > -80 && Yes(confirm)) Tap(0, Yes(0.6) ? Pad.Light : Pad.Heavy); }
+                else if (!me.AirUsed && me.Vy < -3 && gap < 130 && me.Y > 25) Tap(0, Pad.Heavy);
                 else if (me.CanAirDash && me.F > 10 && gap > 150 && Yes(0.03)) Tap(fwd, Pad.Dash);
                 else if (me.CanAirJump && me.F > 14 && Yes(0.015)) Tap(fwd, Pad.U);
                 return Next();
             }
+
+            if (juggling && me.Free && o.Vy < 0 && o.Y < 95 && o.Y > 20 && gap < 105 && Yes(confirm * 0.4)) { Tap(0, Yes(0.7) ? Pad.Light : Pad.Heavy); return Next(); }
 
             // defend against what was seen
             Projectile shot = null;
@@ -105,7 +111,7 @@ namespace SquareUp
                 if (id == "dot") Tap(Pad.D, Pad.Special); else Tap(back, Pad.Heavy);
                 return Next();
             }
-            if (((swinging && v.F >= mv.Startup + mv.Active) || (v.St == St.Land && o.Dur > 6)) && gap < near + 20 && Yes(punish)) { Tap(0, Pad.Heavy); return Next(); }
+            if (((swinging && v.F >= mv.Startup + mv.Active) || (v.St == St.Land && o.Dur > 6)) && gap < near + 20 && Yes(punish)) { Tap(gap < 85 && Yes(0.4) ? back : 0, Pad.Heavy); return Next(); }
 
             // neutral game
             double r = rnd();

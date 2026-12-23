@@ -72,6 +72,7 @@ namespace SquareUp
         public int Meter;                      // counters, in frames: Sim.Stock buys one teleport
         public int Counters => Meter / Sim.Stock;
         internal int TeleT, TeleWait, Daze;    // teleport window, frames until another try, frames an attacker is left standing
+        internal bool Chase;                   // this jump follows a launched opponent
         internal int RunDir;                   // still holding the second tap of a double tap this way
         internal int Pick, Duel; // the strength chosen in a clash, and the one now being swung
         public bool Dueling => Duel > 0;
@@ -91,7 +92,7 @@ namespace SquareUp
         {
             h.Add(X); h.Add(Y); h.Add(Vx); h.Add(Vy); h.Add(Push);
             foreach (var v in new[] { Face, F, Contact, ContactF, Stun, Dur, Hp, Juggle, Combo, LandRec, ThrowSafe, (int)St, Held, BufBtn, BufT, DashReq, TapT, ParryT, ParryDir, ParryWait, WeaveReq, WeaveT, Pick, Duel, Meter, TeleT, TeleWait, Daze, RunDir }) h.Add(v);
-            h.Add(Low); h.Add(Knocked); h.Add(AirUsed); h.Add(CanAirJump); h.Add(CanAirDash); h.Add(UpUsed);
+            h.Add(Low); h.Add(Knocked); h.Add(AirUsed); h.Add(CanAirJump); h.Add(CanAirDash); h.Add(UpUsed); h.Add(Chase);
         }
         // Snapping to a fine grid each frame keeps different processors in step online.
         internal void Snap() { X = Sim.Grid(X); Y = Sim.Grid(Y); Vx = Sim.Grid(Vx); Vy = Sim.Grid(Vy); }
@@ -109,7 +110,7 @@ namespace SquareUp
         public bool Evades(Guard g) => Weaving && Low != (g == Guard.Low || g == Guard.Throw);
         public bool Invulnerable =>
             St == St.Down || St == St.Wake || St == St.Thrown || St == St.Throwing || St == St.Win || St == St.Flip || St == St.Rise || St == St.Clash || St == St.Teleport || Duel > 0 ||
-            Dodging || (St == St.Air && (!Knocked || Juggle >= 3)) || (St == St.Attack && In(Move.Invuln, F));
+            Dodging || (St == St.Air && Juggle >= Sim.MaxJuggle) || (St == St.Attack && In(Move.Invuln, F));
 
         public double[] GetPose() => PoseAt(F);
         /// <summary>The pose this state has at a given frame, which can fall between frames.</summary>
@@ -212,7 +213,8 @@ namespace SquareUp
         public const int DashDodge = 9, BackDodge = 7, AirDodge = 8; // invulnerable frames
         const int DashTotal = 16, BackTotal = 22, AirTotal = 14;
         public const int WeaveDodge = 14, WeaveTotal = 20, WeaveAttack = 8; // can attack after frame 8, which ends the dodge
-        public const int FlipFrom = 18, FlipTotal = 12;   // frames falling before you can recover, length of the flip
+        public const int FlipFrom = 24, FlipTotal = 12;   // frames falling before you can recover, length of the flip
+        public const int MaxJuggle = 6; // hits on a falling opponent before they can't be hit until they land
         public const int RiseWindow = 10, RiseTotal = 18; // frames on the floor in which a press gets you straight up
         public const int ClashLeeway = 3, ClashMin = 6, ClashTotal = 16, ClashSwing = 4;
         public const int Stock = 720, MaxCounters = 3, MeterHit = 100, MeterBlock = 100; // one counter every 12 s, sooner for hitting and blocking
@@ -469,6 +471,8 @@ namespace SquareUp
                         int d = p.Held & 3;
                         p.Set(St.Jump); p.Vy = JumpSpeed; p.Vx = d == Pad.R ? p.Char.Jump : d == Pad.L ? -p.Char.Jump : 0;
                         p.AirUsed = false; p.LandRec = 0; p.CanAirJump = p.CanAirDash = true; Emit(Ev.Jump, p.X);
+                        if (p.Chase) p.Vx = o.Vx + p.Face * Math.Max(0, Math.Min(8, (Math.Abs(o.X - p.X) - 48) / 10));
+                        p.Chase = false;
                     }
                     break;
                 case St.Jump: if (!UseBuffer(p)) AirMove(p, o); break;
@@ -579,12 +583,19 @@ namespace SquareUp
                 if (id != null)
                 {
                     var n = p.Char.Moves[id];
-                    if (((n.Special && m.Cancel.Contains("S")) || (n.Heavy && !n.Special && m.Cancel.Contains("H"))) && Start(p, id)) return;
+                    if (((n.Special && m.Cancel.Contains("S")) || (n.Heavy && !n.Special && m.Cancel.Contains("H")) || (!n.Heavy && !n.Special && m.Cancel.Contains("L"))) && Start(p, id)) return;
                 }
+            }
+            if (p.Contact == 2 && p.F - p.ContactF <= 12)
+            {
+                // launchers can be followed into the air by holding up
+                if (m.Launch > 0 && !m.Special && (p.Held & Pad.U) != 0 && !p.UpUsed) { p.Set(St.PreJump); p.F = 1; p.Low = false; p.Chase = true; return; }
+                // a juggling air hit can flow into a double jump or air dash
+                if (m.Air && !p.AirUsed && ((p.CanAirDash && p.DashReq != 0) || (p.CanAirJump && (p.Held & ~p.PrevHeld & Pad.U) != 0))) { p.Set(St.Jump); AirMove(p, o); return; }
             }
             if (p.F > m.Total)
             {
-                if (p.Airborne) { p.AirUsed = true; p.Set(St.Jump); } else ToNeutral(p, o);
+                if (p.Airborne) { if (!m.Air) p.AirUsed = true; p.Set(St.Jump); } else ToNeutral(p, o);
                 return;
             }
             if (m.Go != null) p.Vx = p.F >= m.Go.From && p.F <= m.Go.To && p.Contact == 0 ? p.Face * m.Go.Speed : 0;
@@ -719,8 +730,12 @@ namespace SquareUp
             {
                 bool kd = m.Knockdown || m.Launch > 0 || d.Hp <= 0 || (d.Knocked && d.St == St.Air);
                 d.Juggle = d.St == St.Air ? d.Juggle + 1 : 1;
-                d.Set(St.Air); d.Knocked = kd; d.Push = 0; d.Vx = c.Dir * (m.Launch > 0 ? 2 : 4);
-                d.Vy = d.Juggle > 1 || d.Y > 100 ? 7 : m.Launch > 0 ? m.Launch : 6; d.Y = Math.Max(d.Y, 0.01); d.LandRec = 0;
+                d.Set(St.Air); d.Knocked = kd; d.Push = 0; d.Vx = c.Dir * (m.Launch > 0 || (d.Juggle > 1 && !m.Knockdown) ? 2 : 4);
+                // each juggle hit lifts a little less than the last
+                d.Vy = d.Juggle > 1 ? Math.Max(4, (m.Launch > 0 ? 11 : m.Heavy ? 9 : 8) - 0.7 * (d.Juggle - 2)) : d.Y > 100 ? 7 : m.Launch > 0 ? m.Launch : 6;
+                if (d.Y > 170) d.Vy = Math.Min(d.Vy, 5);
+                if (c.Melee && m.Air) { a.AirUsed = false; a.Vy = d.Vy + 1.5; a.Vx = d.Vx + c.Dir; } // float up together, ready to hit again
+                d.Y = Math.Max(d.Y, 0.01); d.LandRec = 0;
             }
             else { d.Set(St.Hit); d.Low = low; d.Stun = m.HitStun + (counter ? 4 : 0); d.Vx = 0; }
             Emit(Ev.Hit, c.X, c.Y, pow, counter, c.Dir);

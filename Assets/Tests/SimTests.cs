@@ -111,6 +111,31 @@ namespace SquareUp
             var s = Clash(); Run(s, 3); s.Step(Pad.Special, 0); Assert.Greater(Until(s, z => Did(z, Ev.Block), 0, Pad.R, 60), 0);
         }
 
+        /* juggles */
+        // Uppercut, chase, then press the given buttons as soon as each hit allows. Returns the longest combo.
+        static int Juggle(string a, string d, int[] air, bool mash, bool chase = true)
+        {
+            var s = Arena(a, d, 60); int n = 0, best = 0, wait = 0; s.Step(Keys["4H"], 0);
+            for (int i = 0; i < 200; i++)
+            {
+                var p = s.P[0]; var o = s.P[1]; int k = 0; if (wait > 0) wait--;
+                if (chase && p.St == St.Attack && p.Move.Id == "4H" && p.Contact == 2) k = Pad.U;
+                bool ready = p.St == St.Jump || (p.St == St.Attack && p.Move.Air && p.Contact == 2 && s.Stop > 0);
+                if (n < air.Length && wait == 0 && ready && o.Y - p.Y < 30) { k = air[n++]; wait = 10; }
+                s.Step(k, mash && o.St == St.Air && i % 3 == 0 ? Pad.Light : 0); best = Math.Max(best, o.Combo);
+            }
+            return best;
+        }
+        [Test] public void LaunchChaseAndAirChain([Values("dot", "vee", "brick")] string a, [Values("dot", "vee", "brick")] string d, [Values] bool mash) =>
+            Assert.AreEqual(4, Juggle(a, d, new[] { Pad.Light, Pad.Light, Pad.Heavy }, mash));
+        [Test] public void NoChaseWithoutHoldingUp() => Assert.AreEqual(1, Juggle("dot", "dot", new[] { Pad.Light }, false, false));
+        [Test] public void JugglesEndAfterSixHits()
+        {
+            var s = Arena("vee", "dot", 60); int best = 0; Until(s, z => Did(z, Ev.Hit), Keys["4H"]);
+            for (int i = 0; i < 400; i++) { if (s.P[1].St == St.Air) { s.P[0].X = s.P[1].X - 60; if (s.P[0].Free) s.P[1].Y = Math.Min(s.P[1].Y, 60); } else if (best > 1) break; s.Step(i % 2 == 0 ? Pad.Light : 0, 0); best = Math.Max(best, s.P[1].Combo); }
+            Assert.AreEqual(Sim.MaxJuggle, best);
+        }
+
         /* recovery */
         static Sim Floored(Action<Sim> also = null) { var s = Arena("dot", "dot", 60); s.Step(Keys["2H"], 0); Until(s, z => z.P[1].St == St.Down); return s; }
         [TestCase(0, true)] [TestCase(9, true)] [TestCase(10, false)] [TestCase(20, false)]

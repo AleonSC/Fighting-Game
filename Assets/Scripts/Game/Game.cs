@@ -487,7 +487,7 @@ namespace SquareUp
             foreach (var s in new[] { "Hold away to block. Add down to block lows.", "Tap toward just before a hit lands to parry it.", "Dash to dodge, even in the air. Double tap and hold to sprint.",
                 "Hold weave, then press down to duck or up to hop over lows and throws.", "Tap weave just before a hit to teleport behind them. Costs a counter.",
                 "Press up in the air to double jump. Press throw to escape a throw.", "Knocked down or falling, press any attack fast to recover.", "Equal hits clash. Press again: the stronger hit wins.",
-                "Lights cancel into heavies, heavies into specials.", "Glows: white block either way, green crouch, orange stand, purple can't." }) { Label(s, x, ly, 16, ink); ly += 23; }
+                "Lights cancel into heavies, heavies into specials. Uppercut, then hold up, to juggle.", "Glows: white block either way, green crouch, orange stand, purple can't." }) { Label(s, x, ly, 16, ink); ly += 23; }
             if (mode == Mode.Online) { Label("The match keeps going while this is open.", x + 250, y + 42, 15, ink); Add("resume", "Resume", 100, Resume); Add("menu", "Leave match", 130, ToMenu); return; }
             Add("resume", "Resume", 100, Resume); Add("moves", "Moves", 90, () => { moveTab = pick[0]; card = Card.Moves; }); Add("restart", "Restart", 100, Begin); Add("menu", "Change fighters", 160, ToMenu);
         }

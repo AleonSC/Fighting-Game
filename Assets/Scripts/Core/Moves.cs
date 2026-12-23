@@ -70,7 +70,7 @@ namespace SquareUp
         public int HitStun, BlockStun, Push;
         public Guard Guard;
         public int Limb = Pose.HandF;       // the striking point of the pose
-        public string Cancel = "";          // H: into heavies, S: into specials
+        public string Cancel = "";          // L: into lights, H: into heavies, S: into specials
         public bool Heavy, Special, Air, Low, Knockdown, Tech;
         public double Launch, Deep, Grab;   // Deep extends the hitbox down along a rising arm
         public int Land;                    // landing recovery after a Hop
@@ -109,11 +109,11 @@ namespace SquareUp
                 Windup = new double[] { -8,80, -18,124, -20,157, 26,140, -34,112, 30,74, -20,0 }, Strike = new double[] { 14,84, -6,124, -14,154, 20,134, -26,104, 104,108, -4,0 } },
             new Move { Id = "6H", Name = "Hammer", Input = "Toward H", Startup = 20, Active = 3, Recovery = 18, Damage = 70, OnHit = 3, OnBlock = -6, Push = 8, Guard = Guard.High, Heavy = true,
                 Windup = new double[] { -6,82, -8,130, -4,162, -8,196, 18,120, 20,0, -26,0 }, Strike = new double[] { 14,68, 34,104, 46,130, 86,82, 10,92, 40,0, -28,0 } },
-            new Move { Id = "4H", Name = "Uppercut", Input = "Away H", Startup = 10, Active = 4, Recovery = 24, Damage = 70, OnHit = 0, OnBlock = -14, Push = 3, Cancel = "S", Heavy = true, Launch = 13, Deep = 84,
+            new Move { Id = "4H", Name = "Uppercut", Input = "Away H", Startup = 10, Active = 4, Recovery = 24, Damage = 70, OnHit = 0, OnBlock = -14, Push = 3, Cancel = "S", Heavy = true, Launch = 14, Deep = 84,
                 Windup = new double[] { -6,50, 6,90, 18,118, -12,40, 30,96, 28,0, -26,0 }, Strike = new double[] { 8,86, 14,132, 10,164, 58,190, -14,112, 26,0, -18,0 } },
             new Move { Id = "2H", Name = "Sweep", Input = "Down H", Low = true, Startup = 13, Active = 4, Recovery = 22, Damage = 75, OnHit = 0, OnBlock = -12, Push = 6, Guard = Guard.Low, Limb = Pose.FootF, Heavy = true, Knockdown = true,
                 Windup = new double[] { -14,46, -4,82, 0,112, 36,60, -38,78, -30,28, -24,0 }, Strike = new double[] { 14,34, -10,66, -18,94, 14,72, -36,30, 112,8, -20,0 } },
-            new Move { Id = "jL", Name = "Air knee", Input = "Jump L", Air = true, Startup = 5, Active = 8, Recovery = 10, Damage = 35, HitStun = 14, BlockStun = 10, Push = 5, Guard = Guard.High, Limb = Pose.FootF,
+            new Move { Id = "jL", Name = "Air knee", Input = "Jump L", Air = true, Startup = 5, Active = 8, Recovery = 10, Damage = 35, HitStun = 14, BlockStun = 10, Push = 5, Guard = Guard.High, Limb = Pose.FootF, Cancel = "LH",
                 Windup = new double[] { 0,88, 4,130, 10,162, 34,140, -18,118, 24,60, -14,30 }, Strike = new double[] { 4,86, 0,130, 6,162, 26,144, -24,116, 50,60, -16,24 } },
             new Move { Id = "jH", Name = "Air kick", Input = "Jump H", Air = true, Startup = 8, Active = 6, Recovery = 14, Damage = 70, HitStun = 20, BlockStun = 15, Push = 8, Guard = Guard.High, Limb = Pose.FootF, Heavy = true,
                 Windup = new double[] { 0,88, 0,130, 4,162, 30,144, -22,120, 26,70, -10,40 }, Strike = new double[] { 6,86, -8,128, -10,160, 14,140, -40,124, 80,36, -4,48 } },
@@ -125,7 +125,7 @@ namespace SquareUp
         public static readonly int RulesHash = HashRules();
         static int HashRules()
         {
-            var h = new Hash(); h.Add(5); // bump this when the rules in Sim change
+            var h = new Hash(); h.Add(6); // bump this when the rules in Sim change
             foreach (var c in All)
             {
                 h.Add(c.Hp); h.Add(c.Scale); h.Add(c.Walk); h.Add(c.Back); h.Add(c.Jump); h.Add(c.Dash);
