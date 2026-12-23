@@ -125,7 +125,7 @@ namespace SquareUp
         public static readonly int RulesHash = HashRules();
         static int HashRules()
         {
-            var h = new Hash(); h.Add(7); // bump this when the rules in Sim change
+            var h = new Hash(); h.Add(8); // bump this when the rules in Sim change
             foreach (var c in All)
             {
                 h.Add(c.Hp); h.Add(c.Scale); h.Add(c.Walk); h.Add(c.Back); h.Add(c.Jump); h.Add(c.Dash);
@@ -153,9 +153,9 @@ namespace SquareUp
 
         static Character[] Build()
         {
-            var dot = new Character { Id = "dot", Name = "Dot", Shape = Shape.Circle, Style = "Keeps you out", Hp = 1000, Scale = 1, Walk = 3.5, Back = 2.75, Jump = 4.5, Dash = 11, Power = 1 };
-            var vee = new Character { Id = "vee", Name = "Vee", Shape = Shape.Triangle, Style = "Fast, stays close", Hp = 950, Scale = 0.92, Walk = 4.5, Back = 3.5, Jump = 5.5, Dash = 13.5, Power = 1.04 };
-            var brick = new Character { Id = "brick", Name = "Brick", Shape = Shape.Square, Style = "Slow, grabs hard", Hp = 1000, Scale = 1.14, Walk = 2.75, Back = 2.25, Jump = 4, Dash = 10.5, Power = 1.11, Slow = 1 };
+            var dot = new Character { Id = "dot", Name = "Dot", Shape = Shape.Circle, Style = "Keeps you out", Hp = 1000, Scale = 1, Walk = 4.5, Back = 3.5, Jump = 5.5, Dash = 12.5, Power = 1 };
+            var vee = new Character { Id = "vee", Name = "Vee", Shape = Shape.Triangle, Style = "Fast, stays close", Hp = 950, Scale = 0.92, Walk = 5.75, Back = 4.5, Jump = 6.75, Dash = 15, Power = 1.03 };
+            var brick = new Character { Id = "brick", Name = "Brick", Shape = Shape.Square, Style = "Slow, grabs hard", Hp = 1000, Scale = 1.14, Walk = 3.5, Back = 2.75, Jump = 5, Dash = 12.5, Power = 1.17, Slow = 1 };
 
             Finish(dot,
                 new Move { Id = "5S", Name = "Pulse", Input = "S", Startup = 14, Active = 1, Recovery = 30, Damage = 60, HitStun = 26, BlockStun = 21, Push = 9, Shot = new Shot { X = 78, Y = 112, V = 6, R = 17, Life = 200 },

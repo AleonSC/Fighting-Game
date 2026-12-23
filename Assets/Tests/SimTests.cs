@@ -111,6 +111,11 @@ namespace SquareUp
             var s = Clash(); Run(s, 3); s.Step(Pad.Special, 0); Assert.Greater(Until(s, z => Did(z, Ev.Block), 0, Pad.R, 60), 0);
         }
 
+        [Test] public void HoldingAwayBlocksEveryGroundedStrike([Values("dot", "vee", "brick")] string a, [Values("dot", "vee", "brick")] string d, [Values("5L", "5H", "6H", "4H")] string id)
+        {
+            var s = Arena(a, d, 60); s.Step(Keys[id], Pad.R); Assert.Greater(Until(s, z => Did(z, Ev.Block), 0, Pad.R, 40), 0);
+        }
+
         /* dash cancels */
         // Attack, then hold off until it touches (or a given frame) and dash.
         static Sim Rushing(string id, int guard, double gap = 60, int dir = Pad.R)
@@ -212,7 +217,7 @@ namespace SquareUp
         [Test] public void DoubleTapAndHoldSprints([Values(Pad.L, Pad.R)] int dir)
         {
             var s = Arena("dot", "dot", dir == Pad.R ? 800 : 400); Run(s, 2, dir); Run(s, 2); Run(s, 30, dir); Assert.AreEqual(St.Sprint, s.P[0].St); double x = s.P[0].X; Run(s, 10, dir);
-            Assert.AreEqual(dir == Pad.R ? 70 : -10 * s.P[0].Char.SprintBack, s.P[0].X - x, 0.1); s.Step(0, 0); Assert.IsTrue(s.P[0].Free, "stops on release");
+            Assert.AreEqual(dir == Pad.R ? 10 * s.P[0].Char.Sprint : -10 * s.P[0].Char.SprintBack, s.P[0].X - x, 0.1); s.Step(0, 0); Assert.IsTrue(s.P[0].Free, "stops on release");
             s = Arena("dot", "dot", 400); Run(s, 2, dir); Run(s, 2); Run(s, 2, dir); Run(s, 25); Assert.IsTrue(s.P[0].Free, "a tap only dashes");
             s = Arena("dot", "dot", 400); Run(s, 40, dir | Pad.Dash); Assert.AreNotEqual(St.Sprint, s.P[0].St, "the dash button only dashes");
         }

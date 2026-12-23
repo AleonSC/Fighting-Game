@@ -211,6 +211,7 @@ namespace SquareUp
         public const double Wall = 640;
         public const int Wins = 2, RoundFrames = 99 * 60;
         const double MaxGap = 840, Gravity = 0.75;
+        const double BraceRange = 180;
         const int BufferFrames = 6;
         public const int DashDodge = 9, BackDodge = 7, AirDodge = 8; // invulnerable frames
         const int DashTotal = 16, BackTotal = 22, AirTotal = 14;
@@ -412,7 +413,10 @@ namespace SquareUp
             var next = St.Idle;
             if ((i & Pad.D) != 0) next = St.Crouch;
             else if ((i & p.Toward) != 0) { next = St.WalkF; p.Vx = p.Face * c.Walk; }
-            else if ((i & p.Away) != 0) { next = St.WalkB; p.Vx = -p.Face * c.Back; }
+            else if ((i & p.Away) != 0) { next = St.WalkB; p.Vx = -p.Face * c.Back;
+                // bracing for an attack nearby: without this, holding away would walk out of slow moves instead of blocking them
+                if (o.Part == Part.Startup && Math.Abs(o.X - p.X) < BraceRange) p.Vx /= 2;
+            }
             if (p.St != next) p.Set(next);
         }
 
