@@ -56,7 +56,7 @@ namespace SquareUp
             {
                 switch (e.Type)
                 {
-                    case Ev.Hit: case Ev.Block: case Ev.Parry: case Ev.Armor: case Ev.Clash: case Ev.Tech: case Ev.Recover: case Ev.Vanish: case Ev.Appear: case Ev.Shoot: case Ev.AirJump:
+                    case Ev.Hit: case Ev.Block: case Ev.Parry: case Ev.Armor: case Ev.Clash: case Ev.Tech: case Ev.Recover: case Ev.Vanish: case Ev.Appear: case Ev.Shoot: case Ev.AirJump: case Ev.Cancel:
                         fx.Add(new Fx { E = e, Life = e.Type == Ev.Hit ? 13 : e.Type == Ev.Parry || e.Type == Ev.Clash || e.Type == Ev.Vanish || e.Type == Ev.Appear ? 18 : 10, Turn = Random.value * 6 }); break;
                     case Ev.Thud: case Ev.Land: case Ev.Stomp: case Ev.Jump: case Ev.Dash:
                         if (e.Type == Ev.Dash && e.Y > 0) break;

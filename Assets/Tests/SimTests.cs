@@ -111,6 +111,64 @@ namespace SquareUp
             var s = Clash(); Run(s, 3); s.Step(Pad.Special, 0); Assert.Greater(Until(s, z => Did(z, Ev.Block), 0, Pad.R, 60), 0);
         }
 
+        /* dash cancels */
+        // Attack, then hold off until it touches (or a given frame) and dash.
+        static Sim Rushing(string id, int guard, double gap = 60, int dir = Pad.R)
+        {
+            var s = Arena("dot", "dot", gap); s.Step(Keys[id], guard);
+            Until(s, z => z.P[0].Contact > 0, 0, guard, 40); s.Step(dir | Pad.Dash, guard); Until(s, z => z.Stop == 0 && z.P[0].St != St.Attack, 0, guard, 20); return s;
+        }
+        [Test] public void DashCancelsAHitOrABlock([Values("5L", "2L", "5H", "4H", "2H")] string id, [Values(Pad.L, Pad.R)] int dir, [Values] bool blocked)
+        {
+            var s = Rushing(id, blocked ? Pad.R | (id[0] == '2' ? Pad.D : 0) : 0, 60, dir);
+            Assert.AreEqual(dir == Pad.R ? St.Dash : St.BackDash, s.P[0].St); Assert.IsFalse(s.P[0].Invulnerable, "it dodges nothing");
+        }
+        [Test] public void DashCancelLinksHeavyIntoJab()
+        {
+            var s = Rushing("5H", 0); Until(s, z => z.P[1].Combo == 2 || z.P[1].Free, Pad.Light, 0, 5); for (int i = 0; i < 20 && s.P[1].Combo < 2 && !s.P[1].Free; i++) s.Step(i % 2 == 0 ? Pad.Light : 0, 0);
+            Assert.AreEqual(2, s.P[1].Combo);
+        }
+        [Test] public void WhiffsCancelOnlyLateInRecovery()
+        {
+            var m = new Sim("dot", "dot").P[0].Char.Moves["5H"]; int from = m.Startup + m.Active + m.Recovery / 2;
+            foreach (int f in new[] { 3, m.Startup, from - 9, from + 1 })
+            {
+                var s = Arena("dot", "dot", 600); s.Step(Pad.Heavy, 0); Until(s, z => z.P[0].F == f); s.Step(Pad.R | Pad.Dash, 0); s.Step(0, 0);
+                Assert.AreEqual(f > from, s.P[0].St == St.Dash, "frame " + f);
+            }
+        }
+        [Test] public void ThrowsAndParriedAttacksDoNotCancel()
+        {
+            var s = Arena("dot", "dot", 400); s.Step(Pad.Throw, 0); for (int i = 0; i < 20; i++) { s.Step(i % 2 == 0 ? Pad.R | Pad.Dash : 0, 0); Assert.AreEqual(St.Attack, s.P[0].St); }
+            s = Arena("dot", "dot", 60); s.Step(Pad.Heavy, 0); Until(s, z => z.P[0].F == 8); Until(s, z => Did(z, Ev.Parry), 0, Pad.L, 10); Assert.IsTrue(Did(s, Ev.Parry));
+            for (int i = 0; i < 25; i++) { s.Step(i % 2 == 0 ? Pad.R | Pad.Dash : 0, 0); Assert.AreEqual(St.Attack, s.P[0].St); }
+        }
+        [Test] public void TwoCancelsPerComboSoNothingLoops([Values("dot", "vee", "brick")] string a, [Values("dot", "vee", "brick")] string d, [Values(Pad.Light, Pad.Heavy)] int btn)
+        {
+            foreach (double at in new[] { 0.0, 560 }) // midscreen and with their back to the wall
+            {
+                var s = Arena(a, d, 60); s.P[0].X += at; s.P[1].X += at; int best = 0, n = 0, most = 0;
+                for (int i = 0; i < 900; i++)
+                {
+                    var p = s.P[0]; bool dash = p.St == St.Attack && p.Contact == 2 && i % 2 == 0;
+                    s.Step(dash ? Pad.R | Pad.Dash : i % 2 == 0 ? btn : 0, 0);
+                    if (s.P[1].Combo == 0) n = 0; if (Did(s, Ev.Cancel)) n++; most = Math.Max(most, n); best = Math.Max(best, s.P[1].Combo); s.P[1].Hp = 1000;
+                }
+                Assert.LessOrEqual(most, Sim.MaxRush); Assert.Greater(best, 1); Assert.Less(best, 9);
+            }
+        }
+        [Test] public void BlockedDashPressureLeavesAGap()
+        {
+            var s = Rushing("5L", Pad.R); bool free = false;
+            for (int i = 0; i < 20 && !free; i++) { s.Step(i % 2 == 0 ? Pad.Light : 0, Pad.R); if (Did(s, Ev.Block)) break; free = s.P[1].Free; }
+            Assert.IsTrue(free);
+        }
+        [Test] public void AirAttackCancelsIntoAirDashAndAnotherAttack()
+        {
+            var s = Airborne(); s.P[1].X = s.P[0].X + 50; Until(s, z => z.P[0].Vy < -3); s.P[0].Y = 60; s.Step(Pad.Light, 0); Until(s, z => z.P[0].Contact > 0, 0, 0, 14); Assert.AreEqual(2, s.P[0].Contact);
+            s.Step(Pad.R | Pad.Dash, 0); Until(s, z => z.P[0].St == St.AirDash, 0, 0, 10); Assert.AreEqual(St.AirDash, s.P[0].St); Run(s, 4); Until(s, z => z.P[0].St == St.Attack, Pad.Light, 0, 4); Assert.AreEqual("jL", s.P[0].Move?.Id);
+        }
+
         /* juggles */
         // Uppercut, chase, then press the given buttons as soon as each hit allows. Returns the longest combo.
         static int Juggle(string a, string d, int[] air, bool mash, bool chase = true)

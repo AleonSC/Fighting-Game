@@ -6,7 +6,7 @@ namespace SquareUp
     public enum St { Idle, WalkF, WalkB, Crouch, PreJump, Jump, Dash, BackDash, AirDash, Weave, Attack, Hit, Block, Parry, Air, Down, Wake, Land, Throwing, Thrown, Win, Flip, Rise, Clash, Teleport, Sprint }
     public enum Part { None, Startup, Active, Recovery }
     public enum Phase { Intro, Fight, Over, Match }
-    public enum Ev { Swing, Hit, Block, Parry, Armor, Shoot, Stomp, Clash, Tech, Grab, Jump, AirJump, Dash, Land, Thud, Go, Ko, Match, Recover, Vanish, Appear }
+    public enum Ev { Swing, Hit, Block, Parry, Armor, Shoot, Stomp, Clash, Tech, Grab, Jump, AirJump, Dash, Land, Thud, Go, Ko, Match, Recover, Vanish, Appear, Cancel }
 
     public struct Event { public Ev Type; public double X, Y; public int Pow, Dir; public bool Counter; }
 
@@ -72,6 +72,8 @@ namespace SquareUp
         public int Meter;                      // counters, in frames: Sim.Stock buys one teleport
         public int Counters => Meter / Sim.Stock;
         internal int TeleT, TeleWait, Daze;    // teleport window, frames until another try, frames an attacker is left standing
+        public int Rush { get; internal set; } // this dash cut an attack short: it can attack after this many frames, but dodges nothing
+        internal int Rushed;                   // dash cancels used against this fighter in the current combo
         internal bool Chase;                   // this jump follows a launched opponent
         internal int RunDir;                   // still holding the second tap of a double tap this way
         internal int Pick, Duel; // the strength chosen in a clash, and the one now being swung
@@ -91,20 +93,20 @@ namespace SquareUp
         internal void AddTo(Hash h)
         {
             h.Add(X); h.Add(Y); h.Add(Vx); h.Add(Vy); h.Add(Push);
-            foreach (var v in new[] { Face, F, Contact, ContactF, Stun, Dur, Hp, Juggle, Combo, LandRec, ThrowSafe, (int)St, Held, BufBtn, BufT, DashReq, TapT, ParryT, ParryDir, ParryWait, WeaveReq, WeaveT, Pick, Duel, Meter, TeleT, TeleWait, Daze, RunDir }) h.Add(v);
+            foreach (var v in new[] { Face, F, Contact, ContactF, Stun, Dur, Hp, Juggle, Combo, LandRec, ThrowSafe, (int)St, Held, BufBtn, BufT, DashReq, TapT, ParryT, ParryDir, ParryWait, WeaveReq, WeaveT, Pick, Duel, Meter, TeleT, TeleWait, Daze, RunDir, Rush, Rushed }) h.Add(v);
             h.Add(Low); h.Add(Knocked); h.Add(AirUsed); h.Add(CanAirJump); h.Add(CanAirDash); h.Add(UpUsed); h.Add(Chase);
         }
         // Snapping to a fine grid each frame keeps different processors in step online.
         internal void Snap() { X = Sim.Grid(X); Y = Sim.Grid(Y); Vx = Sim.Grid(Vx); Vy = Sim.Grid(Vy); }
 
-        internal void Set(St s) { St = s; F = 0; Duel = 0; if (s != St.Attack) Move = null; }
+        internal void Set(St s) { St = s; F = 0; Duel = 0; Rush = 0; if (s != St.Attack) Move = null; }
 
         public Part Part => St != St.Attack ? Part.None : F < Move.Startup ? Part.Startup : F < Move.Startup + Move.Active ? Part.Active : Part.Recovery;
 
         static bool In(int[] r, int f) => r != null && f >= r[0] && f <= r[1];
         public bool Armored => St == St.Attack && !ArmorUsed && In(Move.Armor, F);
         /// <summary>The start of every dash passes through strikes, projectiles and throws. The end does not.</summary>
-        public bool Dodging => (St == St.Dash && F <= Sim.DashDodge) || (St == St.BackDash && F <= Sim.BackDodge) || (St == St.AirDash && F <= Sim.AirDodge);
+        public bool Dodging => Rush == 0 && ((St == St.Dash && F <= Sim.DashDodge) || (St == St.BackDash && F <= Sim.BackDodge) || (St == St.AirDash && F <= Sim.AirDodge));
         public bool Weaving => St == St.Weave && F <= Sim.WeaveDodge;
         /// <summary>A duck (Low) goes under everything but lows and throws. A hop clears only those two.</summary>
         public bool Evades(Guard g) => Weaving && Low != (g == Guard.Low || g == Guard.Throw);
@@ -212,6 +214,7 @@ namespace SquareUp
         const int BufferFrames = 6;
         public const int DashDodge = 9, BackDodge = 7, AirDodge = 8; // invulnerable frames
         const int DashTotal = 16, BackTotal = 22, AirTotal = 14;
+        public const int MaxRush = 2, RushAct = 4, RushBlocked = 9; // dash cancels per combo, and how soon each can attack
         public const int WeaveDodge = 14, WeaveTotal = 20, WeaveAttack = 8; // can attack after frame 8, which ends the dodge
         public const int FlipFrom = 24, FlipTotal = 12;   // frames falling before you can recover, length of the flip
         public const int MaxJuggle = 6; // hits on a falling opponent before they can't be hit until they land
@@ -394,7 +397,7 @@ namespace SquareUp
         /* ---------- per-fighter update ---------- */
         void Neutral(Fighter p, Fighter o)
         {
-            p.Vx = 0; p.Combo = 0; p.ComboDamage = 0; p.Juggle = 0; p.Low = false;
+            p.Vx = 0; p.Combo = 0; p.ComboDamage = 0; p.Juggle = 0; p.Rushed = 0; p.Low = false;
             if (o.X != p.X) p.Face = o.X > p.X ? 1 : -1;
             if (Phase == Phase.Over)
             {
@@ -405,19 +408,37 @@ namespace SquareUp
             int i = p.Held; var c = p.Char;
             if (p.WeaveReq != 0) { StartWeave(p); return; }
             if ((i & Pad.U) != 0 && !p.UpUsed) { p.Set(St.PreJump); p.F = 1; return; }
-            if (p.DashReq != 0)
-            {
-                bool f = p.DashReq == p.Toward;
-                p.DashReq = 0; p.Set(f ? St.Dash : St.BackDash); p.F = 1;
-                p.Vx = f ? p.Face * c.Dash : -p.Face * (c.Dash - 1);
-                Emit(Ev.Dash, p.X);
-                return;
-            }
+            if (p.DashReq != 0) { StartDash(p); return; }
             var next = St.Idle;
             if ((i & Pad.D) != 0) next = St.Crouch;
             else if ((i & p.Toward) != 0) { next = St.WalkF; p.Vx = p.Face * c.Walk; }
             else if ((i & p.Away) != 0) { next = St.WalkB; p.Vx = -p.Face * c.Back; }
             if (p.St != next) p.Set(next);
+        }
+
+        void StartDash(Fighter p)
+        {
+            bool f = p.DashReq == p.Toward;
+            p.DashReq = 0; p.Set(f ? St.Dash : St.BackDash); p.F = 1;
+            p.Vx = p.Face * (f ? p.Char.Dash : 1 - p.Char.Dash);
+            Emit(Ev.Dash, p.X);
+        }
+
+        // Cut an attack short with a dash: at once if it touched, or halfway through its recovery if it missed.
+        bool DashCancel(Fighter p, Fighter o)
+        {
+            var m = p.Move;
+            if (p.DashReq == 0 || m.Grab > 0 || p.Contact == Parried || p.Dueling || (p.Airborne && !(m.Air && p.CanAirDash))) return false;
+            if (p.Contact == 0 && p.F < m.Startup + m.Active + m.Recovery / 2) return false;
+            bool combo = o.St == St.Hit || o.St == St.Air;
+            if (combo && o.Rushed >= MaxRush) return false;
+            if (combo) o.Rushed++;
+            int act = p.Contact == 1 ? RushBlocked : RushAct;
+            Emit(Ev.Cancel, p.X, p.Y + 90, 2);
+            p.Low = false; if (o.X != p.X) p.Face = o.X > p.X ? 1 : -1;
+            if (p.Airborne) { p.AirUsed = false; AirMove(p, o); } else StartDash(p);
+            p.Rush = act;
+            return true;
         }
 
         static void Charge(Fighter p, int n) => p.Meter = Math.Min(Stock * MaxCounters, p.Meter + n);
@@ -477,12 +498,12 @@ namespace SquareUp
                     break;
                 case St.Jump: if (!UseBuffer(p)) AirMove(p, o); break;
                 case St.AirDash:
-                    if (p.F > AirDodge && UseBuffer(p)) { p.Vx = Math.Sign(p.Vx) * p.Char.Jump; p.Vy = 0; break; }
+                    if (p.F > (p.Rush > 0 ? p.Rush : AirDodge) && UseBuffer(p)) { p.Vx = Math.Sign(p.Vx) * p.Char.Jump; p.Vy = 0; break; }
                     if (p.F > AirTotal) { p.Vx = Math.Sign(p.Vx) * p.Char.Jump * 0.5; p.Vy = 0; p.Set(St.Jump); }
                     break;
                 case St.Attack: UpdateAttack(p, o); break;
                 case St.Dash:
-                    if (p.F > DashDodge && UseBuffer(p)) break; // no attacking while invulnerable
+                    if (p.F > (p.Rush > 0 ? p.Rush : DashDodge) && UseBuffer(p)) break; // no attacking while invulnerable
                     if (p.F > DashTotal) { if (p.RunDir != 0) p.Set(St.Sprint); else ToNeutral(p, o); }
                     break;
                 case St.BackDash:
@@ -586,12 +607,13 @@ namespace SquareUp
                     if (((n.Special && m.Cancel.Contains("S")) || (n.Heavy && !n.Special && m.Cancel.Contains("H")) || (!n.Heavy && !n.Special && m.Cancel.Contains("L"))) && Start(p, id)) return;
                 }
             }
+            if (DashCancel(p, o)) return;
             if (p.Contact == 2 && p.F - p.ContactF <= 12)
             {
                 // launchers can be followed into the air by holding up
                 if (m.Launch > 0 && !m.Special && (p.Held & Pad.U) != 0 && !p.UpUsed) { p.Set(St.PreJump); p.F = 1; p.Low = false; p.Chase = true; return; }
-                // a juggling air hit can flow into a double jump or air dash
-                if (m.Air && !p.AirUsed && ((p.CanAirDash && p.DashReq != 0) || (p.CanAirJump && (p.Held & ~p.PrevHeld & Pad.U) != 0))) { p.Set(St.Jump); AirMove(p, o); return; }
+                // a juggling air hit can flow into a double jump
+                if (m.Air && !p.AirUsed && p.CanAirJump && (p.Held & ~p.PrevHeld & Pad.U) != 0) { p.Set(St.Jump); AirMove(p, o); return; }
             }
             if (p.F > m.Total)
             {
@@ -723,7 +745,7 @@ namespace SquareUp
             Touch(2); Charge(a, MeterHit);
             bool counter = d.St == St.Attack && d.Part != Part.Recovery, wasAir = d.Airborne;
             bool low = d.St == St.Crouch || ((d.St == St.Hit || d.St == St.Attack) && d.Low);
-            if (d.St != St.Hit && d.St != St.Air) { d.Combo = 0; d.ComboDamage = 0; }
+            if (d.St != St.Hit && d.St != St.Air) { d.Combo = 0; d.ComboDamage = 0; d.Rushed = 0; }
             Hurt(d, m.Damage * (counter ? 1.2 : 1));
             d.BufT = 0; d.Face = -c.Dir;
             if (wasAir || m.Knockdown || m.Launch > 0 || d.Hp <= 0)

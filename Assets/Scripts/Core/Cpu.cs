@@ -70,9 +70,11 @@ namespace SquareUp
                     {
                         if (me.Move.Id == "4H" && Yes(0.6)) Hold(Pad.U, 8);
                         else if (me.Move.Air && Yes(0.6)) Tap(0, Pad.Light);
+                        else if (!me.Move.Air && o.St == St.Hit && Yes(me.Move.Heavy ? 0.6 : 0.2)) { Tap(fwd, Pad.Dash); Hold(0, 1); Tap(0, Pad.Light); }
                         else if (me.Move.Cancel.Contains("H")) Tap(0, Pad.Heavy);
                         else if (me.Move.Cancel != "") Tap(me.Move.Id == "4H" && id == "dot" ? Pad.D : 0, Pad.Special);
                     }
+                    else if (me.Contact == 1 && me.Move.Heavy && Yes(confirm * 0.4)) Tap(Yes(0.5) ? back : fwd, Pad.Dash);
                 }
             }
             if (plan.Count > 0) return plan.Dequeue();

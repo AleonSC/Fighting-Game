@@ -17,6 +17,7 @@ Against the CPU and in training you can also move with the arrows and attack wit
 - **Parry:** tap toward your opponent up to 6 frames before a hit lands. You take nothing and can act at once while they finish the move. It stops strikes and projectiles, not throws, only works on the ground, and mashing won't work: one try every 20 frames.
 - **Weave:** hold weave and press down to duck under highs, mids and projectiles, or up to hop over lows, ground waves and throws. The dodge lasts 14 of its 20 frames. You can attack out of it after frame 8, but that ends the dodge. Guess wrong and you get hit.
 - **Dash:** press dash with a direction (none = away), or double tap. The start can't be hit, so it doubles as a dodge. Works once per jump in mid-air.
+- **Dash cancel:** dash to cut an attack short, on the ground or in the air. Once it hits or is blocked you can dash at once; if it misses, halfway through its recovery. You can attack 4 frames into the dash (9 if they blocked), but this dash can be hit. Up to 2 per combo. Throws and parried attacks can't be cancelled.
 - **Sprint:** double tap forward or back and hold the second tap. You can attack or jump out of it, but not block.
 - **Double jump:** press up again in the air.
 - **Escape a throw:** press throw.

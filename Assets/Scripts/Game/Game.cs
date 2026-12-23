@@ -484,7 +484,7 @@ namespace SquareUp
             float ly = y + 84;
             foreach (var s in lines) { Label(s, x, ly, 16, ink); ly += 23; }
             ly += 10;
-            foreach (var s in new[] { "Hold away to block. Add down to block lows.", "Tap toward just before a hit lands to parry it.", "Dash to dodge, even in the air. Double tap and hold to sprint.",
+            foreach (var s in new[] { "Hold away to block. Add down to block lows.", "Tap toward just before a hit lands to parry it.", "Dash to dodge, or to cut an attack short. Double tap and hold to sprint.",
                 "Hold weave, then press down to duck or up to hop over lows and throws.", "Tap weave just before a hit to teleport behind them. Costs a counter.",
                 "Press up in the air to double jump. Press throw to escape a throw.", "Knocked down or falling, press any attack fast to recover.", "Equal hits clash. Press again: the stronger hit wins.",
                 "Lights cancel into heavies, heavies into specials. Uppercut, then hold up, to juggle.", "Glows: white block either way, green crouch, orange stand, purple can't." }) { Label(s, x, ly, 16, ink); ly += 23; }
